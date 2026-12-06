@@ -132,6 +132,18 @@ export const PERMISSIONS = {
   // still required as the base.
   FIYES_EDIT_LOCKED: "fiyes:edit_locked",
 
+  // ----- Stock -----
+  // Stock items and their ledger. Issues come from completed Issue from
+  // stock GSRs (no permission of their own); receiving a stock purchase is
+  // gated separately so only the staff who manage stock add deliveries.
+  STOCK_READ: "stock:read",
+  STOCK_CREATE: "stock:create",
+  STOCK_UPDATE: "stock:update",
+  STOCK_DELETE: "stock:delete",
+  STOCK_IMPORT: "stock:import",
+  STOCK_EXPORT: "stock:export",
+  STOCK_RECEIVE: "stock:receive",
+
   STAFF_READ: "staff:read",
   STAFF_CREATE: "staff:create",
   STAFF_UPDATE: "staff:update",
@@ -518,6 +530,46 @@ export const PERMISSION_GROUPS: {
         label: "Edit locked Fiyes return",
         description:
           "Override the workflow lock and edit a return that has been sent for approval or approved. Requires \"Edit Fiyes return\" as well.",
+      },
+    ],
+  },
+  {
+    label: "Stock",
+    permissions: [
+      {
+        key: PERMISSIONS.STOCK_READ,
+        label: "View stock",
+        description: "Browse the stock register and each item's movements.",
+      },
+      {
+        key: PERMISSIONS.STOCK_CREATE,
+        label: "Add stock item",
+        description: "Add a new item to the stock register, with its opening quantity.",
+      },
+      {
+        key: PERMISSIONS.STOCK_UPDATE,
+        label: "Edit and adjust stock",
+        description: "Rename items, set reorder levels and adjust quantities with a reason.",
+      },
+      {
+        key: PERMISSIONS.STOCK_DELETE,
+        label: "Delete stock item",
+        description: "Remove an item that has no movements or GSR lines.",
+      },
+      {
+        key: PERMISSIONS.STOCK_IMPORT,
+        label: "Import stock count",
+        description: "Load a stock count from a .xlsx sheet and record the differences.",
+      },
+      {
+        key: PERMISSIONS.STOCK_EXPORT,
+        label: "Export stock",
+        description: "Download the stock register as a .xlsx count sheet.",
+      },
+      {
+        key: PERMISSIONS.STOCK_RECEIVE,
+        label: "Receive stock",
+        description: "Receive delivered stock purchases into stock from their procurement.",
       },
     ],
   },

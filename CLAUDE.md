@@ -13,7 +13,8 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
 - **Security first.** This is a government budget portal:
   - Every tRPC procedure is `permissionProcedure("module:action")`, or a `protectedProcedure` with an explicit check. That check is either:
     - an assignee check; or
-    - for reads that span modules (global search), each module's read permission, checked before that module is queried.
+    - for reads that span modules (global search), each module's read permission, checked before that module is queried;
+    - for a picker list another module's forms need (e.g. `stock.options` for GSR lines), each permission that may use it.
 
     Never use `publicProcedure` for data.
   - API routes (`app/api/**`) check `auth()` and `hasPermission` before doing anything.
@@ -51,6 +52,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
 | `components/layout/` | `AppSidebar`, `TopNav` (sticky bar with the global search), `nav.ts` (pages shared by the sidebar and search) |
 | `components/search/`, `server/routers/search.ts`, `lib/search.ts` | Global search: UI, per-module searchers, module list and permissions |
 | `templates/fiyes/` | Official Ministry of Finance (Fiyes) Excel templates, filled per return; `lib/fiyes.ts` catalogues each form's lines or columns and their cells |
+| `server/lib/stock.ts` | Stock: every quantity change goes through `applyMovement` (ledger row + quantity, never below zero) inside the caller's transaction; GSR issues and reversals |
 | `proxy.ts` | Gates every page behind sign-in |
 
 ## Adding a module
@@ -63,7 +65,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
    - `ApprovalEventKind` values, with entries in all three tables in `event-display.ts`;
    - a `StatusPill` and an action bar;
    - its pending items to `server/routers/approvals.ts` (`pendingCount`, `pending`, `history`) and to the Pending Approvals page.
-5. If it belongs to a purchase, add a `procurementId` FK and a stage in `lib/procurement.ts`, and cover it in the switches in `server/routers/procurement.ts`.
+5. If it belongs to a purchase, add a `procurementId` FK and a stage in `lib/procurement.ts`, and cover it in the switches in `server/routers/procurement.ts`. A stage recorded on the procurement rather than linked (stock receipts) stays out of `PROCUREMENT_DOC_TYPES`.
 6. Add a sidebar entry in `components/layout/nav.ts`, for the register only. Create buttons live in the register. The global search's "Go to" list picks it up automatically.
 7. Make the records searchable:
    - add the module to `SEARCH_MODULES`, `SEARCH_MODULE_PERMISSION` and `SEARCH_MODULE_LABEL` in `lib/search.ts`;

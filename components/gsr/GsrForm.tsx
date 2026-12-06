@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
 import { Form } from "@/components/ui/form";
@@ -11,6 +11,8 @@ import { GsrSchema } from "@/schemas/GsrSchema";
 import { GsrInputField, GsrStaffDropDownField } from "@/components/gsr/GsrInputField";
 import { RtlDhivehiInput } from "@/components/gsr/RtlDhivehiInput";
 import GsrItemsForm from "@/components/gsr/GsrItemsForm";
+import { cn } from "@/lib/utils";
+import { GSR_STOCK_PURPOSE_LABEL } from "@/lib/stock";
 import { Staff } from "@/types";
 import { useTRPC } from "@/lib/trpc";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
@@ -36,6 +38,7 @@ function useGsrForm(gsr?: any) {
         issuedQty: it.issuedQty ?? null,
         rqdDate: it.rqdDate ? new Date(it.rqdDate) : null,
         remarks: it.remarks ?? "",
+        stockItemId: it.stockItemId ?? null,
       }),
     );
 
@@ -43,6 +46,7 @@ function useGsrForm(gsr?: any) {
       gsrFormNum: gsr.gsrFormNum,
       section: gsr.section,
       date: new Date(gsr.date),
+      stockPurpose: gsr.stockPurpose ?? "NONE",
       items: items.length
         ? items
         : [
@@ -52,6 +56,7 @@ function useGsrForm(gsr?: any) {
               issuedQty: null,
               rqdDate: null,
               remarks: "",
+              stockItemId: null,
             },
           ],
       requestedBy: {
@@ -80,6 +85,7 @@ function useGsrForm(gsr?: any) {
         gsrFormNum: "",
         section: "",
         date: new Date(),
+        stockPurpose: "NONE",
         items: [
           {
             particulars: "",
@@ -87,6 +93,7 @@ function useGsrForm(gsr?: any) {
             issuedQty: null,
             rqdDate: null,
             remarks: "",
+            stockItemId: null,
           },
         ],
         requestedBy: { name: "", designation: "" },
@@ -116,6 +123,33 @@ const GsrForm: React.FC<GsrFormProps> = ({ gsr, procurementId }) => {
   const control = form.control;
   const setValue = form.setValue;
   const getValues = form.getValues;
+  const purpose = useWatch({ control, name: "stockPurpose" });
+  const receivedByName = useWatch({ control, name: "receivedBy.name" });
+
+  // A stock purchase's requisition is always Purchase for stock, and only a
+  // stock purchase takes one; the server checks this too.
+  const linkedProcurementId: string | undefined = procurementId ?? gsr?.procurement?.id;
+  const { data: linkedProcurement } = useQuery({
+    ...trpc.procurement.getById.queryOptions({ id: linkedProcurementId ?? "" }),
+    enabled: Boolean(linkedProcurementId),
+  });
+  const stockProcurement = linkedProcurement?.isStock ?? false;
+  useEffect(() => {
+    if (stockProcurement && getValues("stockPurpose") !== "PURCHASE") setValue("stockPurpose", "PURCHASE");
+  }, [stockProcurement, getValues, setValue]);
+  // A completed issue has already taken its items out of stock: its lines are final.
+  const issued = gsr?.status === "COMPLETED" && gsr?.stockPurpose === "ISSUE";
+  const { data: stockOptions } = useQuery({
+    ...trpc.stock.options.queryOptions(),
+    enabled: purpose !== "NONE",
+  });
+
+  const choosePurpose = (next: "NONE" | "ISSUE" | "PURCHASE") => {
+    if (next === getValues("stockPurpose")) return;
+    setValue("stockPurpose", next, { shouldDirty: true });
+    // Links belong to one requisition type.
+    getValues("items").forEach((_, i) => setValue(`items.${i}.stockItemId`, null));
+  };
 
   // New forms start with the logged-in staff member as "Requested by". Only
   // an empty field is filled, so a manual pick is never overwritten, and it
@@ -193,12 +227,14 @@ const GsrForm: React.FC<GsrFormProps> = ({ gsr, procurementId }) => {
       requestedById: findStaffId(values.requestedBy?.name),
       authorizedById: findStaffId(values.authorizedBy?.name),
       receivedById: findStaffId(values.receivedBy?.name),
+      stockPurpose: values.stockPurpose,
       items: values.items.map((item) => ({
         particulars: item.particulars,
         requestedQty: item.requestedQty,
         issuedQty: item.issuedQty ?? null,
         rqdDate: item.rqdDate ?? null,
         remarks: item.remarks || null,
+        stockItemId: values.stockPurpose === "NONE" ? null : (item.stockItemId ?? null),
       })),
     };
 
@@ -250,7 +286,52 @@ const GsrForm: React.FC<GsrFormProps> = ({ gsr, procurementId }) => {
               Goods or services being requested
             </p>
           </div>
-          <GsrItemsForm control={control} />
+          <div className="mb-4 rounded-md border bg-card p-4">
+            <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+              Requisition type
+            </div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Requisition type">
+              {(
+                [
+                  ["NONE", "Goods or services, not from stock"],
+                  ["ISSUE", "Items taken out of stock when the form completes"],
+                  ["PURCHASE", "Bought through a procurement and received into stock"],
+                ] as const
+              ).map(([value, sub]) => {
+                const disabled =
+                  issued || (stockProcurement ? value !== "PURCHASE" : Boolean(linkedProcurementId) && value === "PURCHASE");
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={purpose === value}
+                    disabled={disabled}
+                    onClick={() => choosePurpose(value)}
+                    className={cn(
+                      "flex flex-col items-start gap-0.5 rounded-md border px-3.5 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50",
+                      purpose === value ? "border-foreground bg-muted/60" : "hover:bg-muted/40",
+                    )}
+                  >
+                    <span className="text-sm font-medium">{GSR_STOCK_PURPOSE_LABEL[value]}</span>
+                    <span className="text-xs text-muted-foreground">{sub}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {issued ? (
+              <p className="mt-3 text-xs text-amber-800 dark:text-amber-300">
+                Stock has been issued for this form, so its items and quantities can&apos;t change.
+              </p>
+            ) : stockProcurement ? (
+              <p className="mt-3 text-xs text-muted-foreground">This requisition is for a stock purchase.</p>
+            ) : linkedProcurementId ? (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Purchase for stock needs a procurement marked for stock.
+              </p>
+            ) : null}
+          </div>
+          <GsrItemsForm control={control} setValue={setValue} stockOptions={stockOptions ?? []} />
         </section>
 
         {/* Approvers */}
@@ -315,7 +396,7 @@ const GsrForm: React.FC<GsrFormProps> = ({ gsr, procurementId }) => {
                     (optional)
                   </span>
                 </div>
-                {form.watch("receivedBy.name") && (
+                {receivedByName && (
                   <button
                     type="button"
                     onClick={() => {

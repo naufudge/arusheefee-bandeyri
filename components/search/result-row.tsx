@@ -1,6 +1,7 @@
 import React from "react";
 import {
   BookText,
+  Boxes,
   ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
@@ -22,6 +23,7 @@ import {
   StatusPill,
 } from "@/components/approval/StatusPill";
 import type { SearchModule } from "@/lib/search";
+import { StockStatusPill } from "@/components/stock/StockBits";
 import { formatNumberWithCommas } from "@/utils/helpers";
 import { cn } from "@/lib/utils";
 import type { SearchGroup } from "./types";
@@ -38,6 +40,7 @@ export const MODULE_ICON: Record<SearchModule, React.ComponentType<{ className?:
   procurement: ShoppingBag,
   cea: Landmark,
   fiyes: FileSpreadsheet,
+  stock: Boxes,
 };
 
 const THAANA = /[ހ-޿]/;
@@ -123,6 +126,10 @@ function HitPill({ group, index }: { group: SearchGroup; index: number }) {
       return <CeaStatusPill status={group.items[index].status} />;
     case "fiyes":
       return <FiyesStatusPill status={group.items[index].status} />;
+    case "stock": {
+      const h = group.items[index];
+      return <StockStatusPill quantity={h.quantity} reorderLevel={h.reorderLevel} />;
+    }
     case "asset":
     case "procurement":
       return null;

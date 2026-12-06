@@ -1,6 +1,7 @@
 import { router, protectedProcedure, permissionProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
-import { assertProcurementSlot, procurementBackLink } from "../lib/procurement";
+import type { PrismaClient } from "@prisma/client";
+import { assertGsrFitsProcurement, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
 import {
   createGsrSchema,
   updateGsrSchema,
@@ -8,11 +9,13 @@ import {
   deleteGsrSchema,
   gsrWorkflowActionSchema,
   rejectGsrSchema,
+  type GsrItemInput,
 } from "../schemas/gsr.schema";
 import {
   assertActorHasSignature,
   getSignatureDataUrl,
 } from "../lib/approval";
+import { gsrIssueQuantities, issueGsrStock, reverseGsrStock } from "../lib/stock";
 
 // Common include for GSR queries with all relations. The approvalEvents
 // array drives the timeline on the detail page.
@@ -21,7 +24,7 @@ const gsrInclude = {
   authorizedBy: true,
   receivedBy: true,
   rejectedBy: true,
-  items: true,
+  items: { include: { stockItem: { select: { id: true, name: true, quantity: true, reorderLevel: true } } } },
   approvalEvents: {
     include: {
       actor: { select: { id: true, name: true, designation: true } },
@@ -30,6 +33,44 @@ const gsrInclude = {
   },
   procurement: procurementBackLink,
 } as const;
+
+// The lines as stored, checked against the requisition type: an Issue from
+// stock line names a stock item (its particulars become the item's name)
+// and can't issue more than requested; a Purchase for stock line may name
+// one; a Standard line never does.
+async function stockLines(db: PrismaClient, purpose: string, items: GsrItemInput[]) {
+  const base = (item: GsrItemInput) => ({
+    particulars: item.particulars,
+    requestedQty: item.requestedQty,
+    issuedQty: item.issuedQty ?? null,
+    rqdDate: item.rqdDate ?? null,
+    remarks: item.remarks ?? null,
+  });
+  if (purpose === "NONE") return items.map((item) => ({ ...base(item), stockItemId: null }));
+
+  const ids = [...new Set(items.map((i) => i.stockItemId).filter((id): id is string => !!id))];
+  const found = await db.stockItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+  const names = new Map(found.map((s) => [s.id, s.name]));
+  if (names.size !== ids.length) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "A picked stock item no longer exists. Pick it again." });
+  }
+  return items.map((item, i) => {
+    if (purpose === "ISSUE") {
+      if (!item.stockItemId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `Pick a stock item for line ${i + 1}.` });
+      }
+      if (item.issuedQty != null && item.issuedQty > item.requestedQty) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `Line ${i + 1}: issued can't be more than requested.` });
+      }
+      return { ...base(item), particulars: names.get(item.stockItemId)!, stockItemId: item.stockItemId };
+    }
+    return { ...base(item), stockItemId: item.stockItemId ?? null };
+  });
+}
+
+// What a completed Issue from stock GSR took out, per item, to compare edits against.
+const issueSignature = (purpose: string, items: { stockItemId: string | null; requestedQty: number; issuedQty: number | null }[]) =>
+  JSON.stringify([...gsrIssueQuantities({ stockPurpose: purpose as "ISSUE", items })].sort());
 
 export const gsrRouter = router({
   // List all GSR forms with relations
@@ -77,20 +118,14 @@ export const gsrRouter = router({
         });
       }
       await assertProcurementSlot(ctx.prisma, procurementId, "gsr", ctx.session.permissions);
+      await assertGsrFitsProcurement(ctx.prisma, procurementId, gsrData.stockPurpose);
+      const lines = await stockLines(ctx.prisma, gsrData.stockPurpose, items);
 
       return ctx.prisma.gSRForm.create({
         data: {
           ...gsrData,
           procurementId: procurementId ?? null,
-          items: {
-            create: items.map((item) => ({
-              particulars: item.particulars,
-              requestedQty: item.requestedQty,
-              issuedQty: item.issuedQty,
-              rqdDate: item.rqdDate,
-              remarks: item.remarks,
-            })),
-          },
+          items: { create: lines },
         },
         include: gsrInclude,
       });
@@ -106,6 +141,7 @@ export const gsrRouter = router({
 
       const existing = await ctx.prisma.gSRForm.findUnique({
         where: { gsrFormNum },
+        include: { items: { select: { stockItemId: true, requestedQty: true, issuedQty: true } } },
       });
 
       if (!existing) {
@@ -128,6 +164,23 @@ export const gsrRouter = router({
         });
       }
 
+      await assertGsrFitsProcurement(ctx.prisma, existing.procurementId, gsrUpdateData.stockPurpose);
+      const lines = await stockLines(ctx.prisma, gsrUpdateData.stockPurpose, items);
+
+      // A completed issue has already taken its items out of stock: its lines are final.
+      if (
+        existing.status === "COMPLETED" &&
+        (existing.stockPurpose === "ISSUE" || gsrUpdateData.stockPurpose === "ISSUE") &&
+        (existing.stockPurpose !== gsrUpdateData.stockPurpose ||
+          issueSignature(existing.stockPurpose, existing.items) !== issueSignature(gsrUpdateData.stockPurpose, lines))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Stock has already been issued for this GSR, so its items and quantities can't change. Delete it (which returns the stock) and enter it again.",
+        });
+      }
+
       return ctx.prisma.$transaction(async (tx) => {
         await tx.gSRItem.deleteMany({
           where: { gsrFormId: existing.id },
@@ -137,15 +190,7 @@ export const gsrRouter = router({
           where: { gsrFormNum },
           data: {
             ...gsrUpdateData,
-            items: {
-              create: items.map((item) => ({
-                particulars: item.particulars,
-                requestedQty: item.requestedQty,
-                issuedQty: item.issuedQty,
-                rqdDate: item.rqdDate,
-                remarks: item.remarks,
-              })),
-            },
+            items: { create: lines },
           },
           include: gsrInclude,
         });
@@ -167,8 +212,10 @@ export const gsrRouter = router({
         });
       }
 
-      await ctx.prisma.gSRForm.delete({
-        where: { gsrFormNum: input.gsrFormNum },
+      // Anything this GSR issued goes back into stock with the delete.
+      await ctx.prisma.$transaction(async (tx) => {
+        await reverseGsrStock(tx, existing, ctx.session.user.id, "GSR deleted");
+        await tx.gSRForm.delete({ where: { gsrFormNum: input.gsrFormNum } });
       });
 
       return { success: true };
@@ -263,6 +310,7 @@ export const gsrRouter = router({
     .mutation(async ({ ctx, input }) => {
       const gsr = await ctx.prisma.gSRForm.findUnique({
         where: { gsrFormNum: input.gsrFormNum },
+        include: { items: { select: { stockItemId: true, requestedQty: true, issuedQty: true } } },
       });
       if (!gsr) {
         throw new TRPCError({
@@ -289,6 +337,9 @@ export const gsrRouter = router({
       const nextStatus = gsr.receivedById ? "PENDING_RECEIPT" : "COMPLETED";
 
       return ctx.prisma.$transaction(async (tx) => {
+        // Completing an Issue from stock GSR takes its items out of stock;
+        // a shortfall stops the whole step.
+        if (nextStatus === "COMPLETED") await issueGsrStock(tx, gsr, ctx.session.user.id);
         await tx.approvalEvent.create({
           data: {
             kind: "GSR_AUTHORIZED",
@@ -313,6 +364,7 @@ export const gsrRouter = router({
     .mutation(async ({ ctx, input }) => {
       const gsr = await ctx.prisma.gSRForm.findUnique({
         where: { gsrFormNum: input.gsrFormNum },
+        include: { items: { select: { stockItemId: true, requestedQty: true, issuedQty: true } } },
       });
       if (!gsr) {
         throw new TRPCError({
@@ -335,6 +387,7 @@ export const gsrRouter = router({
       await assertActorHasSignature(ctx.prisma, ctx.session.user.id);
 
       return ctx.prisma.$transaction(async (tx) => {
+        await issueGsrStock(tx, gsr, ctx.session.user.id);
         await tx.approvalEvent.create({
           data: {
             kind: "GSR_RECEIVED",

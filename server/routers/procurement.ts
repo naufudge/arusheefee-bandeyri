@@ -9,8 +9,10 @@ import {
   linkDocumentSchema,
   unlinkDocumentSchema,
 } from "../schemas/procurement.schema";
-import { assertProcurementSlot } from "../lib/procurement";
-import { procurementProgress, type ProcurementStageKey } from "@/lib/procurement";
+import { assertGsrFitsProcurement, assertProcurementSlot } from "../lib/procurement";
+import { procurementProgress, type ProcurementDocType } from "@/lib/procurement";
+import { requirePermission } from "@/lib/permissions";
+import { createForGsrSchema } from "../schemas/procurement.schema";
 import { computeComparison, ratesByPosition } from "@/lib/price-eval";
 import { formNumRange } from "@/lib/asset-creation";
 import { peSource, resolveCea } from "@/lib/cea";
@@ -26,8 +28,31 @@ const docsInclude = {
       status: true,
       section: true,
       date: true,
-      items: { select: { particulars: true } },
+      stockPurpose: true,
+      items: {
+        select: {
+          id: true,
+          particulars: true,
+          requestedQty: true,
+          stockItemId: true,
+          stockItem: { select: { name: true } },
+        },
+      },
     },
+  },
+  // A stock purchase's deliveries into stock.
+  stockMovements: {
+    where: { kind: "RECEIPT" },
+    select: {
+      id: true,
+      date: true,
+      quantity: true,
+      reference: true,
+      stockItemId: true,
+      stockItem: { select: { name: true } },
+      createdBy: { select: { name: true } },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }] as Prisma.StockMovementOrderByWithRelationInput[],
   },
   priceEvaluation: {
     select: {
@@ -123,9 +148,26 @@ function summarize(p: WithDocs) {
           status: p.gsrForm.status,
           section: p.gsrForm.section,
           date: p.gsrForm.date,
+          stockPurpose: p.gsrForm.stockPurpose,
           itemsSummary: joinNames(p.gsrForm.items.map((it) => it.particulars)),
+          items: p.gsrForm.items.map((it) => ({
+            id: it.id,
+            particulars: it.particulars,
+            requestedQty: it.requestedQty,
+            stockItemId: it.stockItemId,
+            stockItemName: it.stockItem?.name ?? null,
+          })),
         }
       : null,
+    stockReceipts: p.stockMovements.map((m) => ({
+      id: m.id,
+      date: m.date,
+      quantity: m.quantity,
+      reference: m.reference,
+      stockItemId: m.stockItemId,
+      stockItemName: m.stockItem.name,
+      receivedBy: m.createdBy?.name ?? null,
+    })),
     priceEvaluation,
     assetCreations: p.assetCreations.map((ac) => {
       const formNums = ac.forms.map((f) => f.formNum);
@@ -171,12 +213,20 @@ function summarize(p: WithDocs) {
     title: p.title,
     notes: p.notes,
     isAsset: p.isAsset,
+    isStock: p.isStock,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     createdBy: p.createdBy,
     ...docs,
-    progress: procurementProgress({ isAsset: p.isAsset, ...docs }),
+    progress: procurementProgress({ isAsset: p.isAsset, isStock: p.isStock, ...docs }),
   };
+}
+
+// An asset purchase or a stock purchase, not both (a CHECK backs this up).
+function assertOneKind(input: { isAsset: boolean; isStock: boolean }) {
+  if (input.isAsset && input.isStock) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "A procurement is an asset purchase or a purchase for stock, not both." });
+  }
 }
 
 async function findOr404(db: PrismaClient, id: string) {
@@ -188,7 +238,7 @@ async function findOr404(db: PrismaClient, id: string) {
 // The document's current procurement, or NOT_FOUND if it doesn't exist.
 async function currentLink(
   db: PrismaClient,
-  type: ProcurementStageKey,
+  type: ProcurementDocType,
   docId: string,
 ): Promise<{ label: string; procurementId: string | null }> {
   const row = await findLinkable(db, type, docId);
@@ -198,7 +248,7 @@ async function currentLink(
 
 async function findLinkable(
   db: PrismaClient,
-  type: ProcurementStageKey,
+  type: ProcurementDocType,
   docId: string,
 ): Promise<{ label: string; procurementId: string | null } | null> {
   const select = { procurementId: true } as const;
@@ -242,7 +292,7 @@ async function findLinkable(
 // Point a document at a procurement (or detach it with null).
 async function setLink(
   db: PrismaClient,
-  type: ProcurementStageKey,
+  type: ProcurementDocType,
   docId: string,
   procurementId: string | null,
 ) {
@@ -280,11 +330,13 @@ export const procurementRouter = router({
   create: permissionProcedure("procurement:create")
     .input(createProcurementSchema)
     .mutation(async ({ ctx, input }) => {
+      assertOneKind(input);
       const p = await ctx.prisma.procurement.create({
         data: {
           title: input.title,
           notes: input.notes?.trim() || null,
           isAsset: input.isAsset,
+          isStock: input.isStock,
           createdById: ctx.session.user.id,
         },
         select: { id: true },
@@ -292,9 +344,47 @@ export const procurementRouter = router({
       return p;
     }),
 
+  // Starts a stock purchase for a Purchase for stock GSR and links the GSR
+  // to it, together. Adding a document to a procurement needs
+  // `procurement:update`, as on the procurement page.
+  createForGsr: permissionProcedure("procurement:create")
+    .input(createForGsrSchema)
+    .mutation(async ({ ctx, input }) => {
+      requirePermission(ctx.session, "procurement:update");
+      const gsr = await ctx.prisma.gSRForm.findUnique({
+        where: { gsrFormNum: input.gsrFormNum },
+        select: { id: true, gsrFormNum: true, stockPurpose: true, procurementId: true, items: { select: { particulars: true } } },
+      });
+      if (!gsr) throw new TRPCError({ code: "NOT_FOUND", message: `GSR form ${input.gsrFormNum} not found` });
+      if (gsr.stockPurpose !== "PURCHASE") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Only a Purchase for stock GSR starts a stock procurement." });
+      }
+      if (gsr.procurementId) {
+        throw new TRPCError({ code: "CONFLICT", message: `GSR form ${gsr.gsrFormNum} is already part of a procurement.` });
+      }
+      const items = joinNames(gsr.items.map((i) => i.particulars));
+      const title = `Stock purchase: ${items}`.slice(0, 200);
+      return ctx.prisma.$transaction(async (tx) => {
+        const p = await tx.procurement.create({
+          data: { title, isStock: true, createdById: ctx.session.user.id },
+          select: { id: true },
+        });
+        // Guarded on procurementId: another request can't have linked it meanwhile.
+        const { count } = await tx.gSRForm.updateMany({
+          where: { id: gsr.id, procurementId: null },
+          data: { procurementId: p.id },
+        });
+        if (count === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: `GSR form ${gsr.gsrFormNum} was just added to a procurement.` });
+        }
+        return p;
+      });
+    }),
+
   update: permissionProcedure("procurement:update")
     .input(updateProcurementSchema)
     .mutation(async ({ ctx, input }) => {
+      assertOneKind(input);
       const p = await findOr404(ctx.prisma, input.id);
       // The asset stages hold documents: they can't just disappear.
       const assetDocs = p.assetCreations.length > 0 || p.assets.length > 0 || p.capitalExpenditure !== null;
@@ -305,12 +395,31 @@ export const procurementRouter = router({
             "This procurement has asset creation forms, a CEA form or assets. Unlink them before marking it as not an asset purchase.",
         });
       }
+      // Received stock stays received.
+      if (p.isStock && !input.isStock && p.stockMovements.length > 0) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Stock has been received for this procurement, so it stays a purchase for stock.",
+        });
+      }
+      if (p.gsrForm && p.isStock !== input.isStock) {
+        const fits = input.isStock === (p.gsrForm.stockPurpose === "PURCHASE");
+        if (!fits) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: input.isStock
+              ? `Its GSR form ${p.gsrForm.gsrFormNum} isn't a Purchase for stock. Change its requisition type first.`
+              : `Its GSR form ${p.gsrForm.gsrFormNum} is a Purchase for stock, so this stays a purchase for stock.`,
+          });
+        }
+      }
       await ctx.prisma.procurement.update({
         where: { id: input.id },
         data: {
           title: input.title,
           notes: input.notes?.trim() || null,
           isAsset: input.isAsset,
+          isStock: input.isStock,
         },
       });
       return { id: input.id };
@@ -411,6 +520,10 @@ export const procurementRouter = router({
         });
       }
       await assertProcurementSlot(ctx.prisma, input.procurementId, input.type);
+      if (input.type === "gsr") {
+        const gsr = await ctx.prisma.gSRForm.findUnique({ where: { id: input.docId }, select: { stockPurpose: true } });
+        await assertGsrFitsProcurement(ctx.prisma, input.procurementId, gsr?.stockPurpose ?? "NONE");
+      }
       await setLink(ctx.prisma, input.type, input.docId, input.procurementId);
       return { success: true };
     }),

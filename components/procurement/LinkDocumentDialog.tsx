@@ -13,13 +13,13 @@ import {
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
-import type { ProcurementStageKey } from "@/lib/procurement";
+import type { ProcurementDocType } from "@/lib/procurement";
 
 const LABEL = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground";
 
 interface LinkDocumentDialogProps {
   procurementId: string;
-  type: ProcurementStageKey;
+  type: ProcurementDocType;
   /** e.g. "GSR form" — used in the copy. */
   docLabel: string;
   trigger: React.ReactNode;

@@ -12,6 +12,7 @@ export const SEARCH_MODULES = [
   "procurement",
   "cea",
   "fiyes",
+  "stock",
 ] as const;
 
 export type SearchModule = (typeof SEARCH_MODULES)[number];
@@ -28,6 +29,7 @@ export const SEARCH_MODULE_PERMISSION: Record<SearchModule, Permission> = {
   procurement: PERMISSIONS.PROCUREMENT_READ,
   cea: PERMISSIONS.CEA_READ,
   fiyes: PERMISSIONS.FIYES_READ,
+  stock: PERMISSIONS.STOCK_READ,
 };
 
 export const SEARCH_MODULE_LABEL: Record<SearchModule, string> = {
@@ -41,6 +43,7 @@ export const SEARCH_MODULE_LABEL: Record<SearchModule, string> = {
   procurement: "Procurements",
   cea: "CEA forms",
   fiyes: "Fiyes returns",
+  stock: "Stock items",
 };
 
 /** Results per group in the mixed view, and when scoped to one module. */

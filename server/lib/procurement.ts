@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { isAssetOnlyStage, type ProcurementStageKey } from "@/lib/procurement";
+import { isAssetOnlyStage, type ProcurementDocType } from "@/lib/procurement";
 
 type Db = Pick<PrismaClient, "procurement" | "gSRForm" | "priceEvaluation">;
 
@@ -17,7 +17,7 @@ type Db = Pick<PrismaClient, "procurement" | "gSRForm" | "priceEvaluation">;
 export async function assertProcurementSlot(
   db: Db,
   procurementId: string | null | undefined,
-  type: ProcurementStageKey,
+  type: ProcurementDocType,
   permissions?: readonly string[] | null,
 ): Promise<void> {
   if (!procurementId) return;
@@ -66,6 +66,32 @@ export async function assertProcurementSlot(
     throw new TRPCError({
       code: "CONFLICT",
       message: `"${procurement.title}" already has price evaluation ${procurement.priceEvaluation.evalNum}. Unlink it first.`,
+    });
+  }
+}
+
+/**
+ * A stock purchase's requisition must be a Purchase for stock GSR, and only
+ * a stock purchase takes one. A no-op when no procurement is given.
+ */
+export async function assertGsrFitsProcurement(
+  db: Pick<PrismaClient, "procurement">,
+  procurementId: string | null | undefined,
+  stockPurpose: string,
+): Promise<void> {
+  if (!procurementId) return;
+  const p = await db.procurement.findUnique({ where: { id: procurementId }, select: { title: true, isStock: true } });
+  if (!p) return; // assertProcurementSlot reports a missing procurement
+  if (p.isStock && stockPurpose !== "PURCHASE") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `"${p.title}" is a purchase for stock: set the GSR's requisition type to Purchase for stock.`,
+    });
+  }
+  if (!p.isStock && stockPurpose === "PURCHASE") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `"${p.title}" isn't a purchase for stock. Mark it as one first, or start a procurement from the GSR.`,
     });
   }
 }

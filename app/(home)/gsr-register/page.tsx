@@ -42,6 +42,7 @@ import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
+import { GSR_STOCK_PURPOSE_LABEL } from "@/lib/stock";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 const STATUS_OPTIONS = [
@@ -320,6 +321,11 @@ const GsrRegisterPage = () => {
                     })()}
                     <span className="mt-1 flex items-center gap-2">
                       <GSRStatusPill status={form.status} />
+                      {form.stockPurpose !== "NONE" && (
+                        <span className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium">
+                          {GSR_STOCK_PURPOSE_LABEL[form.stockPurpose]}
+                        </span>
+                      )}
                       <span className="truncate text-[11px] text-muted-foreground">
                         {form.items.length}{" "}
                         {form.items.length === 1 ? "item" : "items"}

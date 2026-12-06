@@ -8,7 +8,12 @@ const fields = {
   notes: z.string().trim().max(2000).optional().nullable(),
   // An asset purchase also goes through asset creation and registration.
   isAsset: z.boolean().default(false),
+  // A purchase for stock: its delivered GSR lines are received into stock.
+  isStock: z.boolean().default(false),
 };
+
+// Starts a stock purchase from a Purchase for stock GSR.
+export const createForGsrSchema = z.object({ gsrFormNum: z.string().min(1) });
 
 export const createProcurementSchema = z.object(fields);
 

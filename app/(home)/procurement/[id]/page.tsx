@@ -44,12 +44,13 @@ import {
 import { StageTracker, ProcurementStatusPill } from "@/components/procurement/StageTracker";
 import { ProcurementDialog } from "@/components/procurement/ProcurementDialog";
 import { LinkDocumentDialog } from "@/components/procurement/LinkDocumentDialog";
+import { StockReceiptSection } from "@/components/procurement/StockReceiptSection";
 import type { ProcurementSummary } from "@/components/procurement/types";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useToast } from "@/hooks/use-toast";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 import { useTRPC } from "@/lib/trpc";
-import { visibleStages, type ProcurementStageKey } from "@/lib/procurement";
+import { receivedPerLine, visibleStages, type ProcurementDocType, type ProcurementStageKey } from "@/lib/procurement";
 import { formatNumberWithCommas } from "@/utils/helpers";
 
 const money = (n: number) => formatNumberWithCommas(n) ?? "0.00";
@@ -80,7 +81,7 @@ const AC_LABEL: Record<string, string> = {
 // Per stage: icon, where "Create" goes, the permission it needs, and an
 // optional note under the heading.
 const STAGE_UI: Record<
-  ProcurementStageKey,
+  ProcurementDocType,
   {
     icon: React.ComponentType<{ className?: string }>;
     createHref: (id: string) => string;
@@ -122,6 +123,7 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
   const hasAccess = useHasPermission(PERMISSIONS.PROCUREMENT_READ);
   const canUpdate = useHasPermission(PERMISSIONS.PROCUREMENT_UPDATE);
   const canDelete = useHasPermission(PERMISSIONS.PROCUREMENT_DELETE);
+  const canReceive = useHasPermission(PERMISSIONS.STOCK_RECEIVE);
   const perms = {
     [PERMISSIONS.GSR_CREATE]: useHasPermission(PERMISSIONS.GSR_CREATE),
     [PERMISSIONS.PRICEEVAL_CREATE]: useHasPermission(PERMISSIONS.PRICEEVAL_CREATE),
@@ -289,7 +291,10 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
               <StageTracker progress={p.progress} detail={trackerDetail(p)} />
             </section>
 
-            {visibleStages(p.isAsset).map((stage, i) => {
+            {visibleStages(p.isAsset, p.isStock).map((stage, i) => {
+              if (stage.key === "stockReceipt") {
+                return <StockReceiptSection key={stage.key} p={p} index={i} canReceive={canReceive} />;
+              }
               const ui = STAGE_UI[stage.key];
               const rows = stageRows(p, stage.key);
               const canAddMore = stage.multiple || rows.length === 0;
@@ -371,11 +376,11 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
               );
             })}
 
-            {!p.isAsset && canUpdate && (
+            {!p.isAsset && !p.isStock && canUpdate && (
               <p className="rounded-md border border-dashed px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                Buying an asset? Use <span className="font-medium text-foreground">Edit</span> to mark
-                this as an asset purchase — that adds the asset creation and asset registration
-                stages before payment.
+                Buying an asset or stock? Use <span className="font-medium text-foreground">Edit</span> to
+                mark this as an asset purchase (adds asset creation and registration) or a purchase for
+                stock (adds a stock receipt stage) before payment.
               </p>
             )}
           </>
@@ -401,7 +406,17 @@ function trackerDetail(p: ProcurementSummary): Partial<Record<ProcurementStageKe
       ? `${p.capitalExpenditure.ceaNum} · ${p.capitalExpenditure.status === "SIGNED" ? "Signed" : "Draft"}`
       : undefined,
     asset: p.assets.length ? `${p.assets.length} asset${p.assets.length === 1 ? "" : "s"}` : undefined,
+    stockReceipt: stockReceiptDetail(p),
   };
+}
+
+// "3 of 5 lines received", once anything has been received.
+function stockReceiptDetail(p: ProcurementSummary): string | undefined {
+  const lines = p.gsrForm?.items ?? [];
+  if (p.stockReceipts.length === 0 || lines.length === 0) return undefined;
+  const got = receivedPerLine(lines, p.stockReceipts);
+  const done = lines.filter((l, i) => got[i] >= l.requestedQty).length;
+  return `${done} of ${lines.length} line${lines.length === 1 ? "" : "s"} received`;
 }
 
 // "1506/2026/009–013 · Awaiting SAP update", or "2 sets · 1 completed".
@@ -415,7 +430,7 @@ function assetCreationDetail(sets: ProcurementSummary["assetCreations"]): string
 
 type Row = { id: string; num: string; href: string; text: string; pill?: React.ReactNode; amount?: string };
 
-function stageRows(p: ProcurementSummary, key: ProcurementStageKey): Row[] {
+function stageRows(p: ProcurementSummary, key: ProcurementDocType): Row[] {
   switch (key) {
     case "gsr":
       return p.gsrForm
@@ -487,7 +502,7 @@ function UnlinkButton({
   label,
 }: {
   procurementId: string;
-  type: ProcurementStageKey;
+  type: ProcurementDocType;
   docId: string;
   label: string;
 }) {

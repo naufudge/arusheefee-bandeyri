@@ -8,7 +8,11 @@ export const gsrItemSchema = z.object({
   issuedQty: z.coerce.number().int().nonnegative().optional().nullable(),
   rqdDate: z.coerce.date().optional().nullable(),
   remarks: z.string().optional().nullable(),
+  // The stock item issued or bought; rules per requisition type are in the router.
+  stockItemId: z.string().cuid().optional().nullable(),
 });
+
+export const GSR_STOCK_PURPOSES = ["NONE", "ISSUE", "PURCHASE"] as const;
 
 // Create GSR schema - accepts staff IDs. `gsrFormNum` is entered manually
 // (free-form, not auto-generated) and must be unique (enforced in the router).
@@ -21,6 +25,9 @@ const gsrFieldsSchema = z.object({
   requestedById: z.string().cuid().optional().nullable(),
   authorizedById: z.string().cuid().optional().nullable(),
   receivedById: z.string().cuid().optional().nullable(),
+
+  // Standard, Issue from stock or Purchase for stock.
+  stockPurpose: z.enum(GSR_STOCK_PURPOSES).default("NONE"),
 
   // Nested line items
   items: z.array(gsrItemSchema).min(1),

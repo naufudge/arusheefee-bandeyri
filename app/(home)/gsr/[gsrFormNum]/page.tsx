@@ -4,7 +4,7 @@ import React, { use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   ChevronLeft,
@@ -13,6 +13,7 @@ import {
   Package,
   Users,
   History,
+  ShoppingBag,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
@@ -25,6 +26,8 @@ import { SignatoryCard } from "@/components/approval/SignatoryCard";
 import { ApprovalTimeline } from "@/components/approval/ApprovalTimeline";
 import { GSRActionBar } from "@/components/approval/GSRActionBar";
 import DownloadGsrPdf from "@/components/gsr/DownloadGsrPdf";
+import { useToast } from "@/hooks/use-toast";
+import { GSR_STOCK_PURPOSE_LABEL } from "@/lib/stock";
 
 const dhivehiStyle: React.CSSProperties = {
   fontFamily: "var(--font-faruma), sans-serif",
@@ -54,6 +57,21 @@ const GsrDetailPage = ({
     ...trpc.gsr.getByNum.queryOptions({ gsrFormNum: decodedNum }),
     enabled: hasAccess,
   });
+
+  // A Purchase for stock GSR starts its own stock procurement.
+  const { toast } = useToast();
+  const canCreateProcurement = useHasPermission(PERMISSIONS.PROCUREMENT_CREATE);
+  const canUpdateProcurement = useHasPermission(PERMISSIONS.PROCUREMENT_UPDATE);
+  const canStartProcurement = canCreateProcurement && canUpdateProcurement;
+  const startProcurement = useMutation(
+    trpc.procurement.createForGsr.mutationOptions({
+      onSuccess: ({ id }) => {
+        toast({ title: "Procurement started", description: "This GSR is its requisition." });
+        router.push(`/procurement/${id}`);
+      },
+      onError: (err) => toast({ title: "Could not start the procurement", description: err.message }),
+    }),
+  );
 
   if (!hasAccess) return <NoAccessCard />;
 
@@ -103,6 +121,17 @@ const GsrDetailPage = ({
                 {locked ? "Override edit" : "Edit"}
               </Link>
             )}
+            {gsr && gsr.stockPurpose === "PURCHASE" && !gsr.procurement && canStartProcurement && (
+              <button
+                type="button"
+                disabled={startProcurement.isPending}
+                onClick={() => startProcurement.mutate({ gsrFormNum: gsr.gsrFormNum })}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium transition hover:bg-muted disabled:opacity-50"
+              >
+                <ShoppingBag className="size-4" />
+                Start procurement
+              </button>
+            )}
             {gsr && <DownloadGsrPdf gsrFormNum={decodedNum} withLabel />}
           </div>
         </div>
@@ -133,6 +162,11 @@ const GsrDetailPage = ({
         {gsr && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground sm:mt-4 sm:gap-x-5">
             <GSRStatusPill status={gsr.status} />
+            {gsr.stockPurpose !== "NONE" && (
+              <span className="rounded-full border px-2 py-0.5 text-[11px] font-medium text-foreground">
+                {GSR_STOCK_PURPOSE_LABEL[gsr.stockPurpose]}
+              </span>
+            )}
             <ProcurementChip procurement={gsr.procurement} />
             <span className="italic tabular-nums text-foreground">
               {format(new Date(gsr.date), "d MMM yyyy")}
@@ -221,7 +255,31 @@ const GsrDetailPage = ({
                     <tbody className="divide-y">
                       {gsr.items.map((item) => (
                         <tr key={item.id} className="align-top">
-                          <td className="px-4 py-3">{item.particulars}</td>
+                          <td className="px-4 py-3">
+                            {item.stockItem ? (
+                              <Link href={`/stock/${item.stockItem.id}`} className="underline-offset-4 hover:underline">
+                                {item.particulars}
+                              </Link>
+                            ) : (
+                              item.particulars
+                            )}
+                            {gsr.stockPurpose === "ISSUE" && item.stockItem && (
+                              <div
+                                className={`mt-0.5 text-[11px] tabular-nums ${
+                                  gsr.status !== "COMPLETED" && (item.issuedQty ?? item.requestedQty) > item.stockItem.quantity
+                                    ? "text-amber-700 dark:text-amber-400"
+                                    : "text-muted-foreground"
+                                }`}
+                              >
+                                {gsr.status === "COMPLETED"
+                                  ? "Issued from stock"
+                                  : `${item.stockItem.quantity} in stock`}
+                              </div>
+                            )}
+                            {gsr.stockPurpose === "PURCHASE" && item.stockItem && item.stockItem.name !== item.particulars && (
+                              <div className="mt-0.5 text-[11px] text-muted-foreground">Into stock as {item.stockItem.name}</div>
+                            )}
+                          </td>
                           <td className="px-3 py-3 text-right font-mono tabular-nums">
                             {item.requestedQty}
                           </td>

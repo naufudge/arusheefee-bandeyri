@@ -17,6 +17,7 @@ import { assetCreationRouter } from "./assetCreation";
 import { ceaRouter } from "./cea";
 import { searchRouter } from "./search";
 import { fiyesRouter } from "./fiyes";
+import { stockRouter } from "./stock";
 
 export const appRouter = router({
   staff: staffRouter,
@@ -37,6 +38,7 @@ export const appRouter = router({
   cea: ceaRouter,
   search: searchRouter,
   fiyes: fiyesRouter,
+  stock: stockRouter,
 });
 
 // Export type router type signature,

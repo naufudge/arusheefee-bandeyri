@@ -23,6 +23,7 @@ import {
   FileStack,
   FileSpreadsheet,
   Landmark,
+  Boxes,
 } from "lucide-react";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 
@@ -159,6 +160,17 @@ export const navGroups: NavGroup[] = [
         url: "/gsr/create",
         icon: FilePlus,
         requires: PERMISSIONS.GSR_CREATE,
+      },
+    ],
+  },
+  {
+    label: "Stock",
+    items: [
+      {
+        title: "Stock Register",
+        url: "/stock-register",
+        icon: Boxes,
+        requires: PERMISSIONS.STOCK_READ,
       },
     ],
   },

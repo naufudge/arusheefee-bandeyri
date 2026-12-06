@@ -12,6 +12,7 @@ export const PROCUREMENT_STAGES = [
     doc: "GSR form",
     multiple: false,
     assetOnly: false,
+    stockOnly: false,
   },
   {
     key: "priceEvaluation",
@@ -19,6 +20,7 @@ export const PROCUREMENT_STAGES = [
     doc: "Price evaluation",
     multiple: false,
     assetOnly: false,
+    stockOnly: false,
   },
   {
     key: "assetCreation",
@@ -27,6 +29,7 @@ export const PROCUREMENT_STAGES = [
     multiple: true,
     // Only when the purchase is an asset.
     assetOnly: true,
+    stockOnly: false,
   },
   {
     key: "cea",
@@ -34,6 +37,7 @@ export const PROCUREMENT_STAGES = [
     doc: "CEA form",
     multiple: false,
     assetOnly: true,
+    stockOnly: false,
   },
   {
     key: "asset",
@@ -41,6 +45,17 @@ export const PROCUREMENT_STAGES = [
     doc: "Asset",
     multiple: true,
     assetOnly: true,
+    stockOnly: false,
+  },
+  {
+    // Only for a purchase for stock. Receipts are recorded on the
+    // procurement, not linked like the other documents.
+    key: "stockReceipt",
+    label: "Stock receipt",
+    doc: "Stock receipt",
+    multiple: true,
+    assetOnly: false,
+    stockOnly: true,
   },
   {
     key: "pv",
@@ -48,34 +63,65 @@ export const PROCUREMENT_STAGES = [
     doc: "Payment voucher",
     multiple: true,
     assetOnly: false,
+    stockOnly: false,
   },
 ] as const;
 
 export type ProcurementStageKey = (typeof PROCUREMENT_STAGES)[number]["key"];
 export type ProcurementStage = (typeof PROCUREMENT_STAGES)[number];
 
-export const PROCUREMENT_DOC_TYPES = PROCUREMENT_STAGES.map((s) => s.key) as [
-  ProcurementStageKey,
-  ...ProcurementStageKey[],
-];
+/** Document types that can be linked to a procurement (every stage but stock receipts). */
+export type ProcurementDocType = Exclude<ProcurementStageKey, "stockReceipt">;
+export const PROCUREMENT_DOC_TYPES = PROCUREMENT_STAGES.map((s) => s.key).filter(
+  (k): k is ProcurementDocType => k !== "stockReceipt",
+) as [ProcurementDocType, ...ProcurementDocType[]];
 
-/** The stages a procurement goes through: the asset ones only for an asset purchase. */
-export const visibleStages = (isAsset: boolean): ProcurementStage[] =>
-  PROCUREMENT_STAGES.filter((s) => isAsset || !s.assetOnly);
+/** The stages a procurement goes through: asset or stock ones only for that kind of purchase. */
+export const visibleStages = (isAsset: boolean, isStock = false): ProcurementStage[] =>
+  PROCUREMENT_STAGES.filter((s) => (isAsset || !s.assetOnly) && (isStock || !s.stockOnly));
 
 export const isAssetOnlyStage = (key: ProcurementStageKey) =>
   PROCUREMENT_STAGES.some((s) => s.key === key && s.assetOnly);
 
 export type StageState = "empty" | "in-progress" | "done";
 
+/** A GSR line of a stock purchase, and what's been received into stock for it. */
+export type StockLineLike = { stockItemId: string | null; requestedQty: number };
+export type StockReceiptLike = { stockItemId: string; quantity: number };
+
+/**
+ * Received per GSR line: receipts are by stock item, so each item's total
+ * is shared out across the lines mapped to it, in order.
+ */
+export function receivedPerLine(lines: StockLineLike[], receipts: StockReceiptLike[]): number[] {
+  const left = new Map<string, number>();
+  for (const r of receipts) left.set(r.stockItemId, (left.get(r.stockItemId) ?? 0) + r.quantity);
+  return lines.map((l) => {
+    if (!l.stockItemId) return 0;
+    const avail = left.get(l.stockItemId) ?? 0;
+    const take = Math.min(avail, l.requestedQty);
+    left.set(l.stockItemId, avail - take);
+    return take;
+  });
+}
+
+/** Every GSR line received in full: done; some received: in progress. */
+export function stockReceiptState(lines: StockLineLike[], receipts: StockReceiptLike[]): StageState {
+  if (receipts.length === 0) return "empty";
+  const got = receivedPerLine(lines, receipts);
+  return lines.length > 0 && lines.every((l, i) => got[i] >= l.requestedQty) ? "done" : "in-progress";
+}
+
 /** The bits of each linked document that progress depends on. */
 export interface ProcurementDocsLike {
   isAsset: boolean;
-  gsrForm: { status: string } | null;
+  isStock: boolean;
+  gsrForm: { status: string; items: StockLineLike[] } | null;
   priceEvaluation: { status: string } | null;
   assetCreations: { status: string }[];
   capitalExpenditure: { status: string } | null;
   assets: unknown[];
+  stockReceipts: StockReceiptLike[];
   pvs: { status: string }[];
 }
 
@@ -113,11 +159,12 @@ export function procurementProgress(p: ProcurementDocsLike): ProcurementProgress
       ? "done"
       : "in-progress";
   const asset: StageState = p.assets.length > 0 ? "done" : "empty";
+  const stockReceipt: StageState = stockReceiptState(p.gsrForm?.items ?? [], p.stockReceipts);
   const pv: StageState =
     p.pvs.length === 0 ? "empty" : p.pvs.some((x) => x.status === "POSTED") ? "done" : "in-progress";
 
-  const stages = { gsr, priceEvaluation, assetCreation, cea, asset, pv };
-  const stageKeys = visibleStages(p.isAsset).map((s) => s.key);
+  const stages = { gsr, priceEvaluation, assetCreation, cea, asset, stockReceipt, pv };
+  const stageKeys = visibleStages(p.isAsset, p.isStock).map((s) => s.key);
   const currentStage = [...stageKeys].reverse().find((k) => stages[k] !== "empty") ?? null;
 
   return { stages, stageKeys, completed: pv === "done", currentStage };

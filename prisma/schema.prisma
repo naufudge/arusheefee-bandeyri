@@ -90,6 +90,9 @@ model Staff {
   // Procurements this staff member started
   createdProcurements Procurement[] @relation("ProcurementCreatedBy")
 
+  // Stock movements this staff member recorded
+  stockMovements StockMovement[] @relation("StockMovementCreatedBy")
+
   // Approval timeline: every event this staff member triggered
   // (sent/verified/authorised/rejected) across PVs and petty cash.
   approvalEvents ApprovalEvent[] @relation("ApprovalActor")
@@ -460,6 +463,11 @@ model GSRForm {
 
   items GSRItem[]
 
+  // Issue from stock (deducted when the form completes) or purchase for
+  // stock (received through a stock procurement). See server/lib/stock.ts.
+  stockPurpose   GsrStockPurpose @default(NONE)
+  stockMovements StockMovement[]
+
   // The procurement this requisition starts, if any (one GSR per procurement).
   procurementId String?      @unique
   procurement   Procurement? @relation(fields: [procurementId], references: [id], onDelete: SetNull)
@@ -480,10 +488,81 @@ model GSRItem {
   rqdDate      DateTime?
   remarks      String? // Dhivehi remarks
 
+  // The stock item issued (Issue from stock) or bought (Purchase for stock).
+  // Restrict: an item GSR lines use can't be deleted.
+  stockItemId String?
+  stockItem   StockItem? @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+
   gsrFormId String
   gsrForm   GSRForm @relation(fields: [gsrFormId], references: [id], onDelete: Cascade)
 
+  @@index([stockItemId])
   @@map("gsr_items")
+}
+
+// ----- Stock -----
+// Stock items and every movement in or out. `quantity` is the amount on
+// hand; it only changes together with a StockMovement row, written by
+// server/lib/stock.ts in the same transaction.
+model StockItem {
+  id           String @id @default(cuid())
+  name         String
+  // Trimmed, single-spaced, lower-cased name, so "A4 PAPER" and "A4 Paper "
+  // can't become two items.
+  nameKey      String @unique
+  quantity     Int    @default(0)
+  // At or below this, the item shows as low stock.
+  reorderLevel Int?
+
+  movements StockMovement[]
+  gsrItems  GSRItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("stock_items")
+}
+
+model StockMovement {
+  id          String            @id @default(cuid())
+  stockItemId String
+  stockItem   StockItem         @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  kind        StockMovementKind
+  // Signed: positive in, negative out.
+  quantity    Int
+  date        DateTime
+  // A snapshot such as "GSR 12/2026", kept if the document is deleted.
+  reference   String?
+  note        String?
+
+  gsrFormId     String?
+  gsrForm       GSRForm?     @relation(fields: [gsrFormId], references: [id], onDelete: SetNull)
+  procurementId String?
+  procurement   Procurement? @relation(fields: [procurementId], references: [id], onDelete: SetNull)
+
+  createdById String?
+  createdBy   Staff?  @relation("StockMovementCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([stockItemId, date])
+  @@index([gsrFormId])
+  @@index([procurementId])
+  @@map("stock_movements")
+}
+
+enum StockMovementKind {
+  STOCK_COUNT
+  RECEIPT
+  ISSUE
+  ISSUE_REVERSED
+  ADJUSTMENT
+}
+
+enum GsrStockPurpose {
+  NONE
+  ISSUE
+  PURCHASE
 }
 
 // ----- Petty Cash Reconciliation Report -----
@@ -915,6 +994,8 @@ model Procurement {
   notes   String?
   // An asset purchase also goes through asset creation and registration.
   isAsset Boolean @default(false)
+  // A purchase for stock: its delivered GSR lines are received into stock.
+  isStock Boolean @default(false)
 
   createdById String?
   createdBy   Staff?  @relation("ProcurementCreatedBy", fields: [createdById], references: [id])
@@ -925,6 +1006,7 @@ model Procurement {
   assets             Asset[]
   assetCreations     AssetCreation[]
   capitalExpenditure CapitalExpenditure?
+  stockMovements     StockMovement[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

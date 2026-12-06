@@ -20,6 +20,7 @@ import {
 } from "@/lib/search";
 import { pvTotal } from "@/utils/currency";
 import { MONTH_NAMES, returnTitle } from "@/lib/fiyes";
+import { stockNameKey } from "../lib/stock";
 
 type Args = { db: PrismaClient; q: string; take: number; limit: number };
 
@@ -459,6 +460,30 @@ async function searchProcurement({ db, q, take, limit }: Args) {
   };
 }
 
+async function searchStock({ db, q, take, limit }: Args) {
+  const select = { id: true, name: true, quantity: true, reorderLevel: true, updatedAt: true } as const;
+  const [exact, rows] = await Promise.all([
+    db.stockItem.findMany({ where: { nameKey: stockNameKey(q) }, select, take: 1 }),
+    db.stockItem.findMany({ where: { name: containsCi(q) }, select, orderBy: { updatedAt: "desc" }, take }),
+  ]);
+  const { items, hasMore } = rankHits(exact, rows, limit, (r) => [r.updatedAt]);
+  return {
+    module: "stock" as const,
+    hasMore,
+    items: items.map((r) => ({
+      id: r.id,
+      href: `/stock/${enc(r.id)}`,
+      num: null,
+      title: r.name,
+      subtitle: `${r.quantity} on hand`,
+      note: null,
+      date: null,
+      quantity: r.quantity,
+      reorderLevel: r.reorderLevel,
+    })),
+  };
+}
+
 async function searchCea({ db, q, take, limit }: Args) {
   const select = {
     id: true,
@@ -582,6 +607,7 @@ const SEARCHERS = {
   procurement: searchProcurement,
   cea: searchCea,
   fiyes: searchFiyes,
+  stock: searchStock,
 } satisfies Record<SearchModule, (args: Args) => Promise<unknown>>;
 
 export const searchRouter = router({
