@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { router, permissionProcedure } from "../trpc";
 import {
   createProcurementSchema,
@@ -9,7 +9,7 @@ import {
   linkDocumentSchema,
   unlinkDocumentSchema,
 } from "../schemas/procurement.schema";
-import { assertGsrFitsProcurement, assertProcurementSlot } from "../lib/procurement";
+import { assertGsrFitsProcurement, assertProcurementSlot, pvProcurementId, tidyPoNum } from "../lib/procurement";
 import { procurementProgress, type ProcurementDocType } from "@/lib/procurement";
 import { requirePermission } from "@/lib/permissions";
 import { createForGsrSchema } from "../schemas/procurement.schema";
@@ -214,6 +214,7 @@ function summarize(p: WithDocs) {
     notes: p.notes,
     isAsset: p.isAsset,
     isStock: p.isStock,
+    poNum: p.poNum,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     createdBy: p.createdBy,
@@ -227,6 +228,56 @@ function assertOneKind(input: { isAsset: boolean; isStock: boolean }) {
   if (input.isAsset && input.isStock) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "A procurement is an asset purchase or a purchase for stock, not both." });
   }
+}
+
+type Tx = Prisma.TransactionClient;
+
+const listPvs = (nums: string[]) => (nums.length === 1 ? `PV ${nums[0]}` : `PVs ${nums.join(", ")}`);
+
+// One procurement per PO number (the unique index backs this up).
+async function assertPoFree(db: PrismaClient, po: string | null, id?: string) {
+  if (!po) return;
+  const other = await db.procurement.findUnique({ where: { poNum: po }, select: { id: true, title: true } });
+  if (other && other.id !== id) {
+    throw new TRPCError({ code: "CONFLICT", message: `PO ${po} is already on procurement "${other.title}".` });
+  }
+}
+
+const poTaken = (e: unknown, po: string | null) => {
+  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    return new TRPCError({ code: "CONFLICT", message: `PO ${po} is already on another procurement.` });
+  }
+  return e;
+};
+
+// PVs carrying the PO number join the procurement; PVs already in it must
+// carry the same one. Returns how many PVs joined.
+async function linkPoPvs(tx: Tx, procurementId: string, po: string | null): Promise<number> {
+  if (!po) return 0;
+  const mismatched = await tx.pV.findMany({
+    where: { procurementId, AND: [{ poNum: { not: null } }, { poNum: { notIn: [po, ""] } }] },
+    select: { pvNum: true },
+    orderBy: { pvNum: "asc" },
+  });
+  if (mismatched.length > 0) {
+    const one = mismatched.length === 1;
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `${listPvs(mismatched.map((r) => r.pvNum))} in this procurement ${one ? "has a different PO number" : "have different PO numbers"}. Correct ${one ? "it" : "them"} or unlink ${one ? "it" : "them"} before setting PO ${po}.`,
+    });
+  }
+  const elsewhere = await tx.pV.findFirst({
+    where: { poNum: po, AND: [{ procurementId: { not: null } }, { procurementId: { not: procurementId } }] },
+    select: { pvNum: true, procurement: { select: { title: true } } },
+  });
+  if (elsewhere) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `PV ${elsewhere.pvNum} has PO ${po} but is in procurement "${elsewhere.procurement?.title}". Unlink it there first.`,
+    });
+  }
+  const { count } = await tx.pV.updateMany({ where: { poNum: po, procurementId: null }, data: { procurementId } });
+  return count;
 }
 
 async function findOr404(db: PrismaClient, id: string) {
@@ -331,17 +382,26 @@ export const procurementRouter = router({
     .input(createProcurementSchema)
     .mutation(async ({ ctx, input }) => {
       assertOneKind(input);
-      const p = await ctx.prisma.procurement.create({
-        data: {
-          title: input.title,
-          notes: input.notes?.trim() || null,
-          isAsset: input.isAsset,
-          isStock: input.isStock,
-          createdById: ctx.session.user.id,
-        },
-        select: { id: true },
-      });
-      return p;
+      const po = tidyPoNum(input.poNum);
+      await assertPoFree(ctx.prisma, po);
+      try {
+        return await ctx.prisma.$transaction(async (tx) => {
+          const p = await tx.procurement.create({
+            data: {
+              title: input.title,
+              notes: input.notes?.trim() || null,
+              isAsset: input.isAsset,
+              isStock: input.isStock,
+              poNum: po,
+              createdById: ctx.session.user.id,
+            },
+            select: { id: true },
+          });
+          return { id: p.id, linkedPvs: await linkPoPvs(tx, p.id, po) };
+        });
+      } catch (e) {
+        throw poTaken(e, po);
+      }
     }),
 
   // Starts a stock purchase for a Purchase for stock GSR and links the GSR
@@ -413,16 +473,28 @@ export const procurementRouter = router({
           });
         }
       }
-      await ctx.prisma.procurement.update({
-        where: { id: input.id },
-        data: {
-          title: input.title,
-          notes: input.notes?.trim() || null,
-          isAsset: input.isAsset,
-          isStock: input.isStock,
-        },
-      });
-      return { id: input.id };
+      // Left out, the PO number stays as it is.
+      const po = input.poNum === undefined ? p.poNum : tidyPoNum(input.poNum);
+      await assertPoFree(ctx.prisma, po, input.id);
+      try {
+        return await ctx.prisma.$transaction(async (tx) => {
+          await tx.procurement.update({
+            where: { id: input.id },
+            data: {
+              title: input.title,
+              notes: input.notes?.trim() || null,
+              isAsset: input.isAsset,
+              isStock: input.isStock,
+              poNum: po,
+            },
+          });
+          // Only a new PO number brings in PVs; PVs saved later join on their own.
+          const linkedPvs = po !== p.poNum ? await linkPoPvs(tx, input.id, po) : 0;
+          return { id: input.id, linkedPvs };
+        });
+      } catch (e) {
+        throw poTaken(e, po);
+      }
     }),
 
   // The documents stay; their link is cleared (ON DELETE SET NULL).
@@ -460,10 +532,10 @@ export const procurementRouter = router({
         case "pv": {
           const rows = await ctx.prisma.pV.findMany({
             where,
-            select: { id: true, pvNum: true, vendor: true },
+            select: { id: true, pvNum: true, vendor: true, poNum: true },
             orderBy: { date: "desc" },
           });
-          return rows.map((r) => ({ id: r.id, label: r.pvNum, hint: r.vendor }));
+          return rows.map((r) => ({ id: r.id, label: r.pvNum, hint: r.poNum ? `${r.vendor} · PO ${r.poNum}` : r.vendor }));
         }
         case "cea": {
           const rows = await ctx.prisma.capitalExpenditure.findMany({
@@ -523,6 +595,11 @@ export const procurementRouter = router({
       if (input.type === "gsr") {
         const gsr = await ctx.prisma.gSRForm.findUnique({ where: { id: input.docId }, select: { stockPurpose: true } });
         await assertGsrFitsProcurement(ctx.prisma, input.procurementId, gsr?.stockPurpose ?? "NONE");
+      }
+      // A PV's PO number must agree with the procurement's.
+      if (input.type === "pv") {
+        const pv = await ctx.prisma.pV.findUnique({ where: { id: input.docId }, select: { poNum: true } });
+        await pvProcurementId(ctx.prisma, pv?.poNum, input.procurementId);
       }
       await setLink(ctx.prisma, input.type, input.docId, input.procurementId);
       return { success: true };

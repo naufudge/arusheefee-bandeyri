@@ -204,6 +204,7 @@ model PV {
 
   @@index([status])
   @@index([procurementId])
+  @@index([poNum])
   @@map("pvs")
 }
 
@@ -996,6 +997,9 @@ model Procurement {
   isAsset Boolean @default(false)
   // A purchase for stock: its delivered GSR lines are received into stock.
   isStock Boolean @default(false)
+  // The purchase order, once issued. PVs with this PO number belong here
+  // (server/lib/procurement.ts links them).
+  poNum   String? @unique
 
   createdById String?
   createdBy   Staff?  @relation("ProcurementCreatedBy", fields: [createdById], references: [id])

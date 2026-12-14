@@ -437,21 +437,25 @@ async function searchAsset({ db, q, take, limit }: Args) {
 }
 
 async function searchProcurement({ db, q, take, limit }: Args) {
-  // No document number, so there's no exact lookup.
-  const rows = await db.procurement.findMany({
-    where: { OR: [{ title: containsCi(q) }, { notes: containsCi(q) }] },
-    select: { id: true, title: true, notes: true, createdAt: true },
-    orderBy: { createdAt: "desc" },
-    take,
-  });
-  const { items, hasMore } = rankHits([], rows, limit, (r) => [r.createdAt]);
+  // The PO number is its only document number.
+  const select = { id: true, title: true, notes: true, poNum: true, createdAt: true } as const;
+  const [exact, rows] = await Promise.all([
+    db.procurement.findMany({ where: { poNum: exactly(q) }, select, take: 1 }),
+    db.procurement.findMany({
+      where: { OR: [{ title: containsCi(q) }, { notes: containsCi(q) }, { poNum: containsCi(q) }] },
+      select,
+      orderBy: { createdAt: "desc" },
+      take,
+    }),
+  ]);
+  const { items, hasMore } = rankHits(exact, rows, limit, (r) => [r.createdAt]);
   return {
     module: "procurement" as const,
     hasMore,
     items: items.map((r) => ({
       id: r.id,
       href: `/procurement/${enc(r.id)}`,
-      num: null,
+      num: r.poNum ? `PO ${r.poNum}` : null,
       title: r.title,
       subtitle: r.notes,
       note: null,

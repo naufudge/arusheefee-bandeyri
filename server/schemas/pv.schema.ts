@@ -40,7 +40,8 @@ const pvFieldsSchema = z.object({
   invoices: z.array(invoiceSchema).min(1),
 
   // Payment details
-  poNum: z.string().optional().nullable(),
+  // Trimmed: it's matched exactly against procurements' PO numbers.
+  poNum: z.string().trim().optional().nullable(),
   paymentMethod: z.string().min(1),
   parkedDate: z.coerce.date().optional().nullable(),
   postingDate: z.coerce.date().optional().nullable(),

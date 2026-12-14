@@ -10,6 +10,8 @@ const fields = {
   isAsset: z.boolean().default(false),
   // A purchase for stock: its delivered GSR lines are received into stock.
   isStock: z.boolean().default(false),
+  // Optional until the purchase order is issued.
+  poNum: z.string().trim().max(50, "PO number is too long").optional().nullable(),
 };
 
 // Starts a stock purchase from a Purchase for stock GSR.

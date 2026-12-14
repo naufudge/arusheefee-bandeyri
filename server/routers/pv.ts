@@ -17,7 +17,7 @@ import {
   getSignatureDataUrl,
 } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
-import { assertProcurementSlot, procurementBackLink } from "../lib/procurement";
+import { assertProcurementSlot, procurementBackLink, pvProcurementId, tidyPoNum } from "../lib/procurement";
 import { toMvr } from "@/utils/currency";
 
 // GL lines as stored: the form sends each line's GL code; the line keeps the
@@ -247,12 +247,15 @@ export const pvRouter = router({
         invoices.flatMap((inv) => inv.glDetails.map((gl) => gl.code)),
       );
       await assertProcurementSlot(ctx.prisma, procurementId, "pv", ctx.session.permissions);
+      // A PO number that matches a procurement puts the PV in it.
+      const linkedId = await pvProcurementId(ctx.prisma, pvData.poNum, procurementId);
 
       // Use nested create for PV with invoices and GL details
       return ctx.prisma.pV.create({
         data: {
           ...pvData,
-          procurementId: procurementId ?? null,
+          poNum: tidyPoNum(pvData.poNum),
+          procurementId: linkedId,
           invoices: {
             create: invoices.map((invoice) => ({
               comments: invoice.comments,
@@ -320,6 +323,9 @@ export const pvRouter = router({
         ctx.prisma,
         invoices.flatMap((inv) => inv.glDetails.map((gl) => gl.code)),
       );
+      // Left out, the PO number stays as it is.
+      const poNum = pvUpdateData.poNum === undefined ? existing.poNum : tidyPoNum(pvUpdateData.poNum);
+      const procurementId = await pvProcurementId(ctx.prisma, poNum, existing.procurementId);
 
       // Use transaction to handle nested updates atomically
       await ctx.prisma.$transaction(async (tx) => {
@@ -333,6 +339,8 @@ export const pvRouter = router({
           where: { pvNum },
           data: {
             ...pvUpdateData,
+            poNum,
+            procurementId,
             invoices: {
               create: invoices.map((invoice) => ({
                 comments: invoice.comments,

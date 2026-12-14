@@ -66,6 +66,7 @@ const ProcurementRegisterPage = () => {
       const haystack = [
         p.title,
         p.notes ?? "",
+        p.poNum ?? "",
         p.gsrForm?.gsrFormNum ?? "",
         p.gsrForm?.itemsSummary ?? "",
         p.priceEvaluation?.evalNum ?? "",
@@ -152,7 +153,7 @@ const ProcurementRegisterPage = () => {
         <div className="relative flex-1">
           <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search by title, document number, vendor or asset..."
+            placeholder="Search by title, PO or document number, vendor or asset..."
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             className="h-9 pl-9 text-sm"
@@ -236,6 +237,7 @@ const ProcurementRegisterPage = () => {
         ) : (
           filtered.map((p) => {
             const chips = [
+              p.poNum && `PO ${p.poNum}`,
               p.gsrForm && `GSR ${p.gsrForm.gsrFormNum}`,
               p.priceEvaluation && `PE ${p.priceEvaluation.evalNum}`,
               ...p.assetCreations.map((ac) => `ACF ${ac.formRange}`),

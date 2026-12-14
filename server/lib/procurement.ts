@@ -96,6 +96,45 @@ export async function assertGsrFitsProcurement(
   }
 }
 
+/** PO numbers are matched exactly, without surrounding spaces. */
+export const tidyPoNum = (po: string | null | undefined) => po?.trim() || null;
+
+/**
+ * A PV with a PO number belongs to the procurement holding that PO number.
+ * Returns the procurement the PV goes in: the PO's, else `current`. Refuses
+ * a PV whose PO number and procurement disagree, rather than moving it.
+ *
+ * Joining by PO number needs no procurement permission: the procurement's
+ * own editors set the PO number, and the PV only carries it.
+ */
+export async function pvProcurementId(
+  db: Pick<PrismaClient, "procurement">,
+  poNum: string | null | undefined,
+  current: string | null | undefined,
+): Promise<string | null> {
+  const po = tidyPoNum(poNum);
+  if (!po) return current ?? null;
+  const owner = await db.procurement.findUnique({ where: { poNum: po }, select: { id: true, title: true } });
+  if (owner && (!current || current === owner.id)) return owner.id;
+
+  const cur = current
+    ? await db.procurement.findUnique({ where: { id: current }, select: { title: true, poNum: true } })
+    : null;
+  if (owner) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `PO ${po} belongs to procurement "${owner.title}", not "${cur?.title ?? "this one"}". Check the PV's PO number.`,
+    });
+  }
+  if (cur?.poNum) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `Procurement "${cur.title}" is for PO ${cur.poNum}, but the PV's PO number is ${po}. Check the PV's PO number.`,
+    });
+  }
+  return current ?? null;
+}
+
 /** Shown on a document's own page, linking back to its procurement. */
 export const procurementBackLink = {
   select: { id: true, title: true },

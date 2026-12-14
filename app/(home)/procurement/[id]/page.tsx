@@ -258,6 +258,13 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
         {p && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground sm:mt-4">
             <ProcurementStatusPill progress={p.progress} />
+            {p.poNum ? (
+              <span>
+                PO <span className="font-mono font-medium text-foreground">{p.poNum}</span>
+              </span>
+            ) : (
+              <span>No PO number yet</span>
+            )}
             <span>
               Started {format(new Date(p.createdAt), "d MMM yyyy")}
               {p.createdBy ? ` by ${p.createdBy.name}` : ""}
@@ -299,6 +306,7 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
               const rows = stageRows(p, stage.key);
               const canAddMore = stage.multiple || rows.length === 0;
               const Icon = ui.icon;
+              const note = stage.key === "pv" && p.poNum ? `PVs with PO ${p.poNum} are added automatically` : ui.note;
               return (
                 <section key={stage.key} className="rounded-md border bg-card">
                   <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
@@ -310,9 +318,7 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
                         {rows.length}
                       </span>
                     )}
-                    {ui.note && (
-                      <span className="text-[11px] text-muted-foreground">{ui.note}</span>
-                    )}
+                    {note && <span className="text-[11px] text-muted-foreground">{note}</span>}
                     {canUpdate && canAddMore && (
                       <div className="ml-auto flex items-center gap-2">
                         {perms[ui.createPerm] && (
