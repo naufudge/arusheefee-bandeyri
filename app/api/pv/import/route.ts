@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { createPvSchema, type CreatePvInput } from "@/server/schemas/pv.schema";
+import { pvProcurementId } from "@/server/lib/procurement";
 import {
   glAccountIdsByCode,
   unknownGlCodesMessage,
@@ -707,10 +708,15 @@ export async function POST(request: NextRequest) {
       try {
         const data = entry.data;
         await prisma.$transaction(async (tx) => {
-          if (exists) await tx.pV.delete({ where: { pvNum: entry.num } });
+          const prior = exists
+            ? await tx.pV.delete({ where: { pvNum: entry.num }, select: { procurementId: true } })
+            : null;
+          // A replaced PV keeps its procurement; a PO number that matches one puts it there.
+          const procurementId = await pvProcurementId(tx, data.poNum, prior?.procurementId);
           await tx.pV.create({
             data: {
               pvNum: data.pvNum,
+              procurementId,
               businessArea: data.businessArea,
               agency: data.agency,
               vendor: data.vendor,

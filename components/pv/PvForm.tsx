@@ -48,6 +48,10 @@ const currencyOptions = [...Currencies].sort().map((code) => ({
   hint: CurrencyFullNames[code],
 }));
 
+// Said when the PV's PO number put it in a procurement it wasn't in.
+const joinedNote = (procurement: { id: string; title: string } | null, before: string | null | undefined) =>
+  procurement && procurement.id !== before ? ` Its PO number added it to procurement “${procurement.title}”.` : "";
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function usePvForm(pv?: any) {
   let formConfig = {};
@@ -233,6 +237,18 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
     setValue("preparedBy.designation", currentStaff.designation ?? "");
   }, [pv, currentStaff, getValue, setValue]);
 
+  // Opened from a procurement: its PO number fills an empty PO field.
+  const canReadProcurement = useHasPermission(PERMISSIONS.PROCUREMENT_READ);
+  const { data: procurement } = useQuery({
+    ...trpc.procurement.getById.queryOptions({ id: procurementId ?? "" }),
+    enabled: Boolean(procurementId) && !pv && canReadProcurement,
+  });
+  const procurementPo = procurement?.poNum;
+  useEffect(() => {
+    if (pv || !procurementPo || getValue("poNum")) return;
+    setValue("poNum", procurementPo);
+  }, [pv, procurementPo, getValue, setValue]);
+
   const watchedDate = form.watch("date");
   const watchedCurrency = form.watch("currency");
 
@@ -365,7 +381,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
         }
         toast({
           title: "Success",
-          description: "Successfully created a new PV!",
+          description: `Successfully created a new PV!${joinedNote(data.procurement, procurementId)}`,
         });
         setSubmitBtnState(true);
         // Opened from a procurement: go back to it.
@@ -387,7 +403,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
       onSuccess: (data) => {
         toast({
           title: "Success",
-          description: `Successfully updated PV ${data.pvNum}!`,
+          description: `Successfully updated PV ${data.pvNum}!${joinedNote(data.procurement, pv?.procurementId)}`,
         });
         setSubmitBtnState(true);
       },
@@ -689,7 +705,12 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <PvInputField control={control} name={"poNum"} label="PO Number" />
+            <PvInputField
+              control={control}
+              name={"poNum"}
+              label="PO Number"
+              description="The PV is added to the procurement with this PO number."
+            />
             <PVDropDownField
               control={control}
               name={"currency"}
