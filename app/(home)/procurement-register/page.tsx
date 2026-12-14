@@ -66,6 +66,8 @@ const ProcurementRegisterPage = () => {
       const haystack = [
         p.title,
         p.notes ?? "",
+        p.poNum ?? "",
+        p.poReceivingDocNum ?? "",
         p.gsrForm?.gsrFormNum ?? "",
         p.gsrForm?.itemsSummary ?? "",
         p.priceEvaluation?.evalNum ?? "",
@@ -121,7 +123,7 @@ const ProcurementRegisterPage = () => {
           <div className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Procurement</div>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight">Procurements</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Each purchase with its requisition, price evaluation, asset forms and payments.
+            Each purchase with its requisition, price evaluation, purchase order, asset forms and payments.
           </p>
         </div>
         {canCreate &&
@@ -152,7 +154,7 @@ const ProcurementRegisterPage = () => {
         <div className="relative flex-1">
           <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search by title, document number, vendor or asset..."
+            placeholder="Search by title, PO or document number, vendor or asset..."
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             className="h-9 pl-9 text-sm"
@@ -215,7 +217,7 @@ const ProcurementRegisterPage = () => {
             <p className="mt-1 text-sm text-muted-foreground">
               {filtersActive
                 ? "Try adjusting or clearing the filters."
-                : "Start one to keep a purchase's GSR, price evaluation, asset forms and PVs together."}
+                : "Start one to keep a purchase's GSR, price evaluation, purchase order, asset forms and PVs together."}
             </p>
             {filtersActive ? (
               <button
@@ -236,6 +238,7 @@ const ProcurementRegisterPage = () => {
         ) : (
           filtered.map((p) => {
             const chips = [
+              p.poNum && `PO ${p.poNum}${p.poReceivedAt ? " · received" : ""}`,
               p.gsrForm && `GSR ${p.gsrForm.gsrFormNum}`,
               p.priceEvaluation && `PE ${p.priceEvaluation.evalNum}`,
               ...p.assetCreations.map((ac) => `ACF ${ac.formRange}`),
@@ -256,9 +259,14 @@ const ProcurementRegisterPage = () => {
                   </span>
                   <span className="mt-1.5 flex min-w-0 flex-wrap items-center gap-2">
                     <ProcurementStatusPill progress={p.progress} />
-                    {p.isAsset && (
+                    {(p.isAsset || p.isStock) && (
                       <span className="rounded-full border px-2 py-0.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-                        Asset
+                        {p.isAsset ? "Asset" : "Stock"}
+                      </span>
+                    )}
+                    {p.paymentRequest === "open" && (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-300">
+                        Payment requested
                       </span>
                     )}
                     <span className="text-[11px] tabular-nums text-muted-foreground">

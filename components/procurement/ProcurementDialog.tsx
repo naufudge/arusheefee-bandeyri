@@ -100,7 +100,7 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
             <DialogDescription className="mt-1 text-sm text-muted-foreground">
               {isEdit
                 ? "Rename it, update its notes, or change whether it's an asset or stock purchase."
-                : "Name the purchase, then add its GSR, price evaluation and PVs — and, for an asset, its asset creation forms and register entries; for stock, its receipts."}
+                : "Name the purchase, then add its GSR, price evaluation, purchase order and PVs — and, for an asset, its asset creation forms, CEA and register entries."}
             </DialogDescription>
           </div>
           <div className="grid gap-5 px-6 py-6">

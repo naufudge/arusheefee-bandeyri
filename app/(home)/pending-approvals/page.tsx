@@ -3,22 +3,27 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNow } from "date-fns";
 import type { ApprovalEventKind } from "@prisma/client";
 import {
+  Ban,
   ClipboardList,
   Eye,
   FileSpreadsheet,
   Files,
+  FileText,
   History,
   Inbox,
+  Plus,
   ReceiptText,
   Wallet,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
-import { useHasAnyPermission } from "@/hooks/use-permissions";
+import { useHasAnyPermission, useHasPermission } from "@/hooks/use-permissions";
+import { useToast } from "@/hooks/use-toast";
 import { PERMISSIONS } from "@/lib/permissions";
 import { useTRPC } from "@/lib/trpc";
 import { KpiCard, KpiSkeleton } from "@/components/Dashboard/KpiCard";
@@ -61,6 +66,8 @@ const PendingApprovalsPage = () => {
     PERMISSIONS.GSR_READ,
     PERMISSIONS.PCRECON_READ,
     PERMISSIONS.FIYES_READ,
+    // Payment requests from received purchase orders.
+    PERMISSIONS.PV_CREATE,
   ]);
 
   const [tab, setTab] = useState<Tab>("pending");
@@ -85,6 +92,7 @@ const PendingApprovalsPage = () => {
       [pending?.priceEvals.length ?? 0, "price evaluation", "price evaluations"],
       [pending?.assetCreations.length ?? 0, "asset form", "asset forms"],
       [pending?.fiyesReturns.length ?? 0, "Fiyes return", "Fiyes returns"],
+      [pending?.paymentRequests.length ?? 0, "payment request", "payment requests"],
     ] as const;
     const other = others.reduce((sum, [n]) => sum + n, 0);
     const otherBreakdown = others
@@ -227,6 +235,7 @@ interface PendingTabProps {
         gsrForms: GsrPendingRow[];
         pcRecons: ReconPendingRow[];
         fiyesReturns: FiyesPendingRow[];
+        paymentRequests: PaymentRequestRow[];
       }
     | undefined;
   isLoading: boolean;
@@ -234,6 +243,7 @@ interface PendingTabProps {
 }
 
 function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
+  const canOpenProcurement = useHasPermission(PERMISSIONS.PROCUREMENT_READ);
   if (isLoading) {
     return (
       <div className="space-y-3">
@@ -254,6 +264,7 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
   const gsrForms = data?.gsrForms ?? [];
   const pcRecons = data?.pcRecons ?? [];
   const fiyesReturns = data?.fiyesReturns ?? [];
+  const paymentRequests = data?.paymentRequests ?? [];
 
   if (
     pvs.length === 0 &&
@@ -262,15 +273,16 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
     assetCreations.length === 0 &&
     gsrForms.length === 0 &&
     pcRecons.length === 0 &&
-    fiyesReturns.length === 0
+    fiyesReturns.length === 0 &&
+    paymentRequests.length === 0
   ) {
     return (
       <div className="rounded-md border bg-card p-12 text-center">
         <Inbox className="mx-auto size-10 text-muted-foreground/60" />
         <h2 className="mt-4 text-base font-semibold">Nothing waiting on you</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          When you&apos;re assigned as a verifier or authoriser, items will
-          appear here.
+          When you&apos;re assigned as a verifier or authoriser, or a purchase
+          order is received for you to pay, items will appear here.
         </p>
       </div>
     );
@@ -293,6 +305,22 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
                 pv={pv}
                 currentUserId={currentUserId}
               />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {paymentRequests.length > 0 && (
+        <section>
+          <header className="mb-3 flex items-baseline justify-between px-1">
+            <h2 className="text-sm font-semibold">Payment requests</h2>
+            <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+              {paymentRequests.length}
+            </span>
+          </header>
+          <div className="flex flex-col gap-3">
+            {paymentRequests.map((r) => (
+              <PaymentRequestCard key={r.id} req={r} canOpenProcurement={canOpenProcurement} />
             ))}
           </div>
         </section>
@@ -394,6 +422,169 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
         </section>
       )}
     </div>
+  );
+}
+
+// ----- Payment request (a received purchase order) -----
+
+type PaymentRequestRow = {
+  id: string;
+  title: string;
+  poNum: string | null;
+  receivedAt: string | Date | null;
+  receivingDocNum: string | null;
+  receivedBy: string | null;
+  vendor: string | null;
+  invoices: { id: number; name: string }[];
+};
+
+// Raising the PV happens on the Create PV form, with the PO number filled
+// in: saving it joins the procurement and clears the request.
+function PaymentRequestCard({ req, canOpenProcurement }: { req: PaymentRequestRow; canOpenProcurement: boolean }) {
+  const params = new URLSearchParams({ po: req.poNum ?? "" });
+  if (req.vendor) params.set("vendor", req.vendor);
+  const since = req.receivedAt ? formatDistanceToNow(new Date(req.receivedAt), { addSuffix: true }) : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-3 rounded-md border bg-card p-5 md:flex-row md:items-center md:gap-6">
+      <div className="flex min-w-0 flex-1 items-center gap-6">
+        <div className="max-w-[180px] shrink-0 truncate font-mono text-sm font-medium tracking-tight" title={`PO ${req.poNum}`}>
+          PO {req.poNum}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {canOpenProcurement ? (
+            <Link href={`/procurement/${req.id}`} className="truncate text-sm underline-offset-4 hover:underline" title={req.title}>
+              {req.title}
+            </Link>
+          ) : (
+            <span className="truncate text-sm" title={req.title}>
+              {req.title}
+            </span>
+          )}
+          <span className="mt-1 truncate text-[11px] text-muted-foreground">
+            Received{req.receivedAt ? ` ${format(new Date(req.receivedAt), "d MMM yyyy")}` : ""}
+            {req.receivingDocNum ? ` · ${req.receivingDocNum}` : ""}
+            {req.receivedBy ? ` · by ${req.receivedBy}` : ""}
+            {since ? ` · waiting ${since.replace(/ ago$/, "")}` : ""}
+          </span>
+          {req.invoices.length > 0 && (
+            <span className="mt-1.5 flex flex-wrap gap-1.5">
+              {req.invoices.map((inv) => (
+                <a
+                  key={inv.id}
+                  href={`/api/attachment/${inv.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex max-w-[220px] items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:text-foreground"
+                  title={inv.name}
+                >
+                  <FileText className="size-3 shrink-0" />
+                  <span className="truncate">{inv.name}</span>
+                </a>
+              ))}
+            </span>
+          )}
+        </div>
+        {req.vendor && (
+          <div className="hidden max-w-[200px] text-right md:block">
+            <div className="truncate text-sm">{req.vendor}</div>
+            <div className="truncate text-[10px] uppercase tracking-wider text-muted-foreground">vendor</div>
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-2 self-start md:self-auto">
+        <ClosePaymentRequestDialog req={req} />
+        <Link
+          href={`/create?${params.toString()}`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 text-xs font-medium text-background transition hover:bg-foreground/90"
+        >
+          <Plus className="size-3.5" />
+          Create PV
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/** Closes a request that won't get a PV (e.g. paid from petty cash), with a reason. */
+function ClosePaymentRequestDialog({ req }: { req: PaymentRequestRow }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const mutation = useMutation(
+    trpc.procurement.closePaymentRequest.mutationOptions({
+      onSuccess: () => {
+        toast({ title: "Payment request closed", description: `PO ${req.poNum}` });
+        queryClient.invalidateQueries({ queryKey: trpc.approvals.pendingCount.queryKey() });
+        queryClient.invalidateQueries({ queryKey: trpc.approvals.pending.queryKey() });
+        queryClient.invalidateQueries({ queryKey: trpc.approvals.history.pathKey() });
+        queryClient.invalidateQueries({ queryKey: trpc.procurement.pathKey() });
+        setOpen(false);
+      },
+      onError: (err) => toast({ title: "Could not close the request", description: err.message }),
+    }),
+  );
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setReason("");
+        setOpen(next);
+      }}
+    >
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        >
+          <Ban className="size-3.5" />
+          Close
+        </button>
+      </DialogTrigger>
+      <DialogContent className="max-w-md gap-0 p-0 sm:rounded-md">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!reason.trim()) return toast({ title: "Give a reason" });
+            mutation.mutate({ id: req.id, reason: reason.trim() });
+          }}
+        >
+          <div className="border-b px-6 py-5">
+            <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Payment request · PO {req.poNum}</div>
+            <DialogTitle className="mt-1 text-xl font-semibold tracking-tight">Close without a PV</DialogTitle>
+            <DialogDescription className="mt-1 text-sm text-muted-foreground">
+              For a purchase that won&apos;t be paid by PV, such as one paid from petty cash. The reason is kept on the procurement.
+            </DialogDescription>
+          </div>
+          <div className="px-6 py-5">
+            <label className="grid gap-1.5">
+              <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Reason</span>
+              <textarea
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                rows={3}
+                maxLength={500}
+                placeholder="e.g. Paid from petty cash, PC 2026/118"
+                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              />
+            </label>
+          </div>
+          <div className="flex items-center justify-end gap-3 border-t bg-muted/30 px-6 py-4">
+            <button type="button" onClick={() => setOpen(false)} className="text-sm font-medium text-muted-foreground transition hover:text-foreground">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={mutation.isPending}
+              className="inline-flex h-9 items-center rounded-md bg-foreground px-4 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {mutation.isPending ? "Closing…" : "Close request"}
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -856,6 +1047,7 @@ type HistoryRow = {
   gsrForm?: { id: string; gsrFormNum: string; section: string } | null;
   pcReconciliation?: { id: string; reportNum: string; periodText: string } | null;
   fiyesReturn?: { id: string; period: string; kind: "MONTHLY" | "YEARLY"; year: number; month: number | null } | null;
+  procurement?: { id: string; title: string; poNum: string | null } | null;
 };
 
 function HistoryTab({
@@ -881,7 +1073,7 @@ function HistoryTab({
         <FileSpreadsheet className="mx-auto size-10 text-muted-foreground/60" />
         <h2 className="mt-4 text-base font-semibold">No history yet</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Approve or reject something and your decisions will show up here.
+          Approve, reject or receive something and your decisions will show up here.
         </p>
       </div>
     );
@@ -948,7 +1140,14 @@ function HistoryRow({ event }: { event: HistoryRow }) {
                     href: `/fiyes/${event.fiyesReturn.period}`,
                     kindBadge: "FIY" as const,
                   }
-                : null;
+                : event.procurement
+                  ? {
+                      label: event.procurement.poNum ? `PO ${event.procurement.poNum}` : "Procurement",
+                      sub: event.procurement.title,
+                      href: `/procurement/${event.procurement.id}`,
+                      kindBadge: "PO" as const,
+                    }
+                  : null;
 
   const roleSuffix = event.pettyCashRole
     ? ` · ${PC_ROLE_LABEL[event.pettyCashRole] ?? event.pettyCashRole}`

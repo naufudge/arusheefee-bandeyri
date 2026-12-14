@@ -1,16 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
 import {
   buildSharePointFileName,
   uploadFile,
 } from "@/lib/sharepoint";
+import {
+  PO_FILE_MAX_BYTES,
+  checkAttachmentAccess,
+  isPoFileType,
+  sniffFileType,
+} from "@/server/lib/attachment-policy";
 
-// The only reference types this route serves, all governed by the generic
-// `attachment:*` permissions. Anything else (signatures, …) has its own
-// route, so it's refused here rather than left unchecked.
-const GENERIC_REFERENCE_TYPES = new Set(["pv", "petty_cash", "price_evaluation"]);
+// Which reference types this route serves, and who may use them, is in
+// server/lib/attachment-policy.ts. Anything else (signatures, …) has its
+// own route, so it's refused here rather than left unchecked.
 
 export async function POST(request: NextRequest) {
   const session = await auth();
@@ -40,17 +44,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "filename is required" }, { status: 400 });
   }
 
-  if (!GENERIC_REFERENCE_TYPES.has(referenceType)) {
-    return NextResponse.json({ error: "Unsupported referenceType" }, { status: 400 });
-  }
-  if (!hasPermission(session, "attachment:upload")) {
-    return NextResponse.json(
-      { error: "Missing permission: attachment:upload" },
-      { status: 403 },
-    );
+  const refusal = await checkAttachmentAccess(session, referenceType, referenceId, "upload");
+  if (refusal) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
+
+  const strict = isPoFileType(referenceType);
+  const tooBig = { error: "The file is too large (20 MB at most)." };
+  // Refuse an oversized PO file before reading it.
+  if (strict && Number(request.headers.get("content-length") ?? 0) > PO_FILE_MAX_BYTES) {
+    return NextResponse.json(tooBig, { status: 413 });
   }
 
-  const mimeType = request.headers.get("content-type") ?? "application/octet-stream";
+  let mimeType = request.headers.get("content-type") ?? "application/octet-stream";
 
   let buffer: ArrayBuffer;
   try {
@@ -65,6 +69,15 @@ export async function POST(request: NextRequest) {
   }
   if (buffer.byteLength === 0) {
     return NextResponse.json({ error: "Empty file body" }, { status: 400 });
+  }
+  if (strict) {
+    if (buffer.byteLength > PO_FILE_MAX_BYTES) return NextResponse.json(tooBig, { status: 413 });
+    // The real type from the bytes, not the browser's say-so.
+    const sniffed = sniffFileType(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16)));
+    if (!sniffed) {
+      return NextResponse.json({ error: "Upload a PDF, PNG or JPEG file." }, { status: 415 });
+    }
+    mimeType = sniffed;
   }
 
   const sharepointFileName = buildSharePointFileName({
@@ -112,15 +125,12 @@ export async function GET(request: NextRequest) {
   const referenceType = searchParams.get("referenceType");
   const referenceId = searchParams.get("referenceId");
 
-  if (!referenceType || !GENERIC_REFERENCE_TYPES.has(referenceType)) {
+  if (!referenceType) {
     return NextResponse.json({ error: "Unsupported referenceType" }, { status: 400 });
   }
-  if (!hasPermission(session, "attachment:read")) {
-    return NextResponse.json(
-      { error: "Missing permission: attachment:read" },
-      { status: 403 },
-    );
-  }
+  // PO files are only ever listed per procurement (checked in the policy).
+  const refusal = await checkAttachmentAccess(session, referenceType, referenceId, "read");
+  if (refusal) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
 
   const attachments = await prisma.attachment.findMany({
     where: {

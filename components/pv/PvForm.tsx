@@ -19,7 +19,7 @@ import {
 import { ExchangeRates, Staff } from "@/types";
 import { Currencies, CurrencyFullNames } from "@/lib/constants/currencies";
 import { useTRPC } from "@/lib/trpc";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import {
   AttachmentQueue,
@@ -39,6 +39,8 @@ interface PvFormProps {
   pv?: any;
   /** Set when opened from a procurement: the new record joins it. */
   procurementId?: string;
+  /** From a payment request: fills a new PV's PO number and vendor. */
+  prefill?: { poNum?: string; vendor?: string };
 }
 
 // "USD · US Dollar" — the code, with the full name muted beside it.
@@ -47,6 +49,10 @@ const currencyOptions = [...Currencies].sort().map((code) => ({
   label: code,
   hint: CurrencyFullNames[code],
 }));
+
+// Said when the PV's PO number put it in a procurement it wasn't in.
+const joinedNote = (procurement: { id: string; title: string } | null, before: string | null | undefined) =>
+  procurement && procurement.id !== before ? ` Its PO number added it to procurement “${procurement.title}”.` : "";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function usePvForm(pv?: any) {
@@ -178,7 +184,7 @@ function usePvForm(pv?: any) {
   return useForm<z.infer<typeof PvSchema>>(formConfig)
 }
 
-const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
+const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
   const router = useRouter();
   // Attachment perms are independent of the PV's workflow status now.
   // Server enforces the same; this just keeps the UI in sync.
@@ -232,6 +238,28 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
     setValue("preparedBy.name", currentStaff.name);
     setValue("preparedBy.designation", currentStaff.designation ?? "");
   }, [pv, currentStaff, getValue, setValue]);
+
+  // Opened from a procurement: its PO number fills an empty PO field.
+  const canReadProcurement = useHasPermission(PERMISSIONS.PROCUREMENT_READ);
+  const { data: procurement } = useQuery({
+    ...trpc.procurement.getById.queryOptions({ id: procurementId ?? "" }),
+    enabled: Boolean(procurementId) && !pv && canReadProcurement,
+  });
+  const procurementPo = procurement?.poNum;
+  useEffect(() => {
+    if (pv || !procurementPo || getValue("poNum")) return;
+    setValue("poNum", procurementPo);
+  }, [pv, procurementPo, getValue, setValue]);
+
+  // Opened from a payment request: its PO number (which joins the PV to the
+  // procurement) and vendor fill empty fields.
+  const prefillPo = prefill?.poNum?.trim();
+  const prefillVendor = prefill?.vendor?.trim();
+  useEffect(() => {
+    if (pv) return;
+    if (prefillPo && !getValue("poNum")) setValue("poNum", prefillPo);
+    if (prefillVendor && !getValue("vendor")) setValue("vendor", prefillVendor);
+  }, [pv, prefillPo, prefillVendor, getValue, setValue]);
 
   const watchedDate = form.watch("date");
   const watchedCurrency = form.watch("currency");
@@ -353,10 +381,17 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
   // `mutationOptions` because the options object is constructed during
   // render, but the callback itself only runs after the mutation
   // settles. Suppress here rather than route around it with state.
+  const queryClient = useQueryClient();
   const createMutation = useMutation(
     // eslint-disable-next-line react-hooks/refs
     trpc.pv.create.mutationOptions({
       onSuccess: async (data) => {
+        // A PV that joins a procurement clears its payment request.
+        if (data.procurement) {
+          queryClient.invalidateQueries({ queryKey: trpc.approvals.pendingCount.queryKey() });
+          queryClient.invalidateQueries({ queryKey: trpc.approvals.pending.queryKey() });
+          queryClient.invalidateQueries({ queryKey: trpc.procurement.pathKey() });
+        }
         // Flush any queued reference docs against the new PV id. We toast
         // success even if some uploads fail — the PV itself was created;
         // AttachmentQueue.flush will have toasted per-file failures.
@@ -365,7 +400,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
         }
         toast({
           title: "Success",
-          description: "Successfully created a new PV!",
+          description: `Successfully created a new PV!${joinedNote(data.procurement, procurementId)}`,
         });
         setSubmitBtnState(true);
         // Opened from a procurement: go back to it.
@@ -387,7 +422,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
       onSuccess: (data) => {
         toast({
           title: "Success",
-          description: `Successfully updated PV ${data.pvNum}!`,
+          description: `Successfully updated PV ${data.pvNum}!${joinedNote(data.procurement, pv?.procurementId)}`,
         });
         setSubmitBtnState(true);
       },
@@ -689,7 +724,12 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId }) => {
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <PvInputField control={control} name={"poNum"} label="PO Number" />
+            <PvInputField
+              control={control}
+              name={"poNum"}
+              label="PO Number"
+              description="The PV is added to the procurement with this PO number."
+            />
             <PVDropDownField
               control={control}
               name={"currency"}

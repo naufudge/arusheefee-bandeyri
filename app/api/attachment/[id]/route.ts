@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
 import { deleteFile, getFileStream } from "@/lib/sharepoint";
+import {
+  checkAttachmentAccess,
+  downloadHeaders,
+  isKnownAttachmentType,
+  isPoFileType,
+} from "@/server/lib/attachment-policy";
 
-// The only reference types this route serves (see ../route.ts). Rows of any
-// other type — signatures, … — are reported as not found.
-const GENERIC_REFERENCE_TYPES = new Set(["pv", "petty_cash", "price_evaluation"]);
+// The reference types this route serves are those in
+// server/lib/attachment-policy.ts. Rows of any other type (signatures, …)
+// are reported as not found.
 
 export async function GET(
   _request: NextRequest,
@@ -29,23 +34,19 @@ export async function GET(
   if (
     !attachment ||
     !attachment.sharepointFileName ||
-    !GENERIC_REFERENCE_TYPES.has(attachment.reference_type)
+    !isKnownAttachmentType(attachment.reference_type)
   ) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-  if (!hasPermission(session, "attachment:read")) {
-    return NextResponse.json(
-      { error: "Missing permission: attachment:read" },
-      { status: 403 },
-    );
-  }
+  const refusal = await checkAttachmentAccess(session, attachment.reference_type, attachment.reference_id, "read");
+  if (refusal) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
 
   try {
     const stream = await getFileStream(attachment.sharepointFileName);
-    const headers = new Headers({
-      "Content-Type": attachment.mimeType ?? stream.contentType,
-      "Content-Disposition": `inline; filename="${attachment.originalName ?? attachment.sharepointFileName}"`,
-    });
+    const headers = downloadHeaders(
+      attachment.mimeType ?? stream.contentType,
+      attachment.originalName ?? attachment.sharepointFileName,
+    );
     if (stream.contentLength) headers.set("Content-Length", stream.contentLength);
     return new Response(stream.body, { headers });
   } catch (err) {
@@ -76,17 +77,40 @@ export async function DELETE(
   const attachment = await prisma.attachment.findUnique({
     where: { id: numericId },
   });
-  if (!attachment || !GENERIC_REFERENCE_TYPES.has(attachment.reference_type)) {
+  if (!attachment || !isKnownAttachmentType(attachment.reference_type)) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // Not tied to the parent record's workflow lock: attachments are
-  // evidence, managed separately from voucher data.
-  if (!hasPermission(session, "attachment:delete")) {
-    return NextResponse.json(
-      { error: "Missing permission: attachment:delete" },
-      { status: 403 },
-    );
+  // Generic attachments aren't tied to the parent record's workflow lock:
+  // they're evidence, managed separately from voucher data.
+  const refusal = await checkAttachmentAccess(session, attachment.reference_type, attachment.reference_id, "delete");
+  if (refusal) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
+
+  // A PO file goes only while the PO isn't received (receiving needs them).
+  // Locking the procurement row means a receipt can't commit in between.
+  if (isPoFileType(attachment.reference_type)) {
+    const removed = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.procurement.updateMany({
+        where: { id: attachment.reference_id, poReceivedAt: null },
+        data: { updatedAt: new Date() },
+      });
+      if (count === 0) return false;
+      await tx.attachment.delete({ where: { id: numericId } });
+      return true;
+    });
+    if (!removed) {
+      return NextResponse.json(
+        { error: "The purchase order has been received, so its files are kept. Undo the receipt to remove one." },
+        { status: 409 },
+      );
+    }
+    // After commit; a file left behind in SharePoint is harmless.
+    if (attachment.sharepointFileName) {
+      await deleteFile(attachment.sharepointFileName).catch((err) =>
+        console.error("[attachment DELETE] SharePoint delete failed:", err instanceof Error ? err.message : err),
+      );
+    }
+    return NextResponse.json({ success: true });
   }
 
   // Try SharePoint first; if it fails, log but still delete the row so we

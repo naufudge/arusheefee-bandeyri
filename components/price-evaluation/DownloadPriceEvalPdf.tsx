@@ -3,10 +3,11 @@
 import React, { useState } from "react";
 import { format } from "date-fns";
 import { Download, Loader2 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/lib/trpc";
 import { useToast } from "@/hooks/use-toast";
 import type { PriceEvalPdfData, PriceEvalPdfPerson } from "./PriceEvaluationPdf";
+import type { BundleResult } from "@/lib/pdf-bundle";
 
 type Staffish = {
   name: string;
@@ -22,6 +23,64 @@ const person = (s: Staffish, signature: string | null): PriceEvalPdfPerson => ({
   designation: s ? s.dhivehiDesignation || s.designation : undefined,
   signature,
 });
+
+/**
+ * The evaluation's PDF with its quotations after it (PDFs page-for-page,
+ * images one page each). A procurement's PV bundles it too.
+ */
+export async function buildPriceEvalPdf(
+  queryClient: QueryClient,
+  trpc: ReturnType<typeof useTRPC>,
+  evalNum: string,
+): Promise<BundleResult> {
+  const pe = await queryClient.fetchQuery(
+    trpc.priceEval.pdfPayload.queryOptions({ evalNum }),
+  );
+  const data: PriceEvalPdfData = {
+    evalNum: pe.evalNum,
+    date: format(new Date(pe.date), "dd/MM/yyyy"),
+    section: pe.section,
+    method: pe.method,
+    glCode: pe.glAccount.code,
+    budgetBalance: pe.budgetBalance,
+    // Set by the budget checker (cleared if the evaluation goes back to draft).
+    budgetAvailable: pe.budgetAvailable,
+    gstRate: pe.gstRate,
+    vendors: pe.vendors,
+    items: pe.items,
+    selectedVendor: pe.selectedVendor,
+    selectionReason: pe.selectionReason ?? "",
+    preparedBy: person(pe.preparedBy, pe.signatures.preparedBy),
+    budgetCheckedBy: person(pe.budgetCheckedBy, pe.signatures.budgetCheckedBy),
+    checkedBy: person(pe.checkedBy, pe.signatures.checkedBy),
+    approvedBy: person(pe.approvedBy, pe.signatures.approvedBy),
+  };
+
+  const [{ renderPdfBlob }, { default: PriceEvaluationPdf }] = await Promise.all([
+    import("@/lib/pdf-render"),
+    import("./PriceEvaluationPdf"),
+  ]);
+  const blob = await renderPdfBlob(<PriceEvaluationPdf data={data} />);
+
+  // Non-fatal: without the quotations the form itself still comes back.
+  try {
+    const res = await fetch(
+      `/api/attachment?referenceType=price_evaluation&referenceId=${pe.id}`,
+    );
+    if (res.ok) {
+      const { attachments } = (await res.json()) as {
+        attachments: { id: number; mimeType: string | null; originalName: string | null }[];
+      };
+      if (attachments.length > 0) {
+        const { bundleAttachmentsIntoPdf } = await import("@/lib/pdf-bundle");
+        return await bundleAttachmentsIntoPdf(blob, attachments);
+      }
+    }
+  } catch {
+    // Fall through with the bare form.
+  }
+  return { blob, errors: [], skipped: [] };
+}
 
 interface Props {
   evalNum: string;
@@ -39,64 +98,11 @@ export function DownloadPriceEvalPdf({ evalNum, withLabel }: Props) {
     if (busy) return;
     setBusy(true);
     try {
-      const pe = await queryClient.fetchQuery(
-        trpc.priceEval.pdfPayload.queryOptions({ evalNum }),
-      );
-      const data: PriceEvalPdfData = {
-        evalNum: pe.evalNum,
-        date: format(new Date(pe.date), "dd/MM/yyyy"),
-        section: pe.section,
-        method: pe.method,
-        glCode: pe.glAccount.code,
-        budgetBalance: pe.budgetBalance,
-        // Set by the budget checker (cleared if the evaluation goes back to draft).
-        budgetAvailable: pe.budgetAvailable,
-        gstRate: pe.gstRate,
-        vendors: pe.vendors,
-        items: pe.items,
-        selectedVendor: pe.selectedVendor,
-        selectionReason: pe.selectionReason ?? "",
-        preparedBy: person(pe.preparedBy, pe.signatures.preparedBy),
-        budgetCheckedBy: person(pe.budgetCheckedBy, pe.signatures.budgetCheckedBy),
-        checkedBy: person(pe.checkedBy, pe.signatures.checkedBy),
-        approvedBy: person(pe.approvedBy, pe.signatures.approvedBy),
-      };
-
-      const [{ renderPdfBlob }, { default: PriceEvaluationPdf }] = await Promise.all([
-        import("@/lib/pdf-render"),
-        import("./PriceEvaluationPdf"),
-      ]);
-      const blob = await renderPdfBlob(<PriceEvaluationPdf data={data} />);
-
-      // Append the attached quotations — PDFs page-for-page, images one page
-      // each. Non-fatal: the form itself still downloads.
-      let finalBlob = blob;
-      try {
-        const res = await fetch(
-          `/api/attachment?referenceType=price_evaluation&referenceId=${pe.id}`,
-        );
-        if (res.ok) {
-          const { attachments } = (await res.json()) as {
-            attachments: { id: number; mimeType: string | null; originalName: string | null }[];
-          };
-          if (attachments.length > 0) {
-            const { bundleAttachmentsIntoPdf } = await import("@/lib/pdf-bundle");
-            const result = await bundleAttachmentsIntoPdf(blob, attachments);
-            finalBlob = result.blob;
-            const notes = [
-              result.errors.length ? `Couldn't be added: ${result.errors.join(", ")}` : null,
-              result.skipped.length
-                ? `Only PDFs and images can be bundled — left out: ${result.skipped.join(", ")}`
-                : null,
-            ].filter(Boolean);
-            if (notes.length) {
-              toast({ title: "Some attachments weren't included", description: notes.join(" · ") });
-            }
-          }
-        }
-      } catch {
-        // Fall through with the bare form.
-      }
+      const result = await buildPriceEvalPdf(queryClient, trpc, evalNum);
+      const { bundleNotes } = await import("@/lib/pdf-bundle");
+      const notes = bundleNotes(result);
+      if (notes) toast({ title: "Some attachments weren't included", description: notes });
+      const finalBlob = result.blob;
 
       const url = URL.createObjectURL(finalBlob);
       const a = document.createElement("a");

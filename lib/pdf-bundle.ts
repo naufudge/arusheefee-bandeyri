@@ -194,6 +194,84 @@ function appendImagePage(doc: PDFDocument, image: PDFImage) {
   });
 }
 
+/** Adds each attachment's pages to `doc`, noting what couldn't go in. */
+async function appendAttachments(
+  doc: PDFDocument,
+  attachments: AttachmentMeta[],
+  errors: string[],
+  skipped: string[],
+) {
+  const label = (a: AttachmentMeta) =>
+    a.originalName ?? `attachment ${a.id}`;
+  const ordered = attachments.slice().sort((a, b) => a.id - b.id);
+
+  // Sequential on purpose — this bounds peak memory to roughly one
+  // attachment at a time plus the growing document.
+  for (const att of ordered) {
+    const kind = getAttachmentKind(att);
+    if (kind === "other") {
+      skipped.push(label(att));
+      continue;
+    }
+    try {
+      const res = await fetch(`/api/attachment/${att.id}`);
+      if (!res.ok) {
+        errors.push(label(att));
+        continue;
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+
+      if (kind === "pdf") {
+        const src = await PDFDocument.load(bytes);
+        const pages = await doc.copyPages(src, src.getPageIndices());
+        pages.forEach((p) => doc.addPage(p));
+      } else {
+        appendImagePage(doc, await embedImageBytes(doc, bytes, att.mimeType));
+      }
+    } catch {
+      errors.push(label(att));
+    }
+  }
+}
+
+/** A rendered document, or a group of attachments, in a bundle. */
+export type BundlePart =
+  | { label: string; blob: Blob }
+  | { label: string; attachments: AttachmentMeta[] };
+
+/**
+ * Joins the parts into one PDF in the order given. An attachment that
+ * can't go in is noted and skipped; a rendered document that won't load
+ * throws, since the bundle would be missing a main page.
+ */
+export async function assemblePdf(parts: BundlePart[]): Promise<BundleResult> {
+  const errors: string[] = [];
+  const skipped: string[] = [];
+  // The first document is the base, so its title and metadata carry over.
+  const [first, ...rest] = parts;
+  const baseIsDoc = !!first && "blob" in first;
+  const doc = baseIsDoc
+    ? await PDFDocument.load(await first.blob.arrayBuffer())
+    : await PDFDocument.create();
+
+  for (const part of baseIsDoc ? rest : parts) {
+    if ("attachments" in part) {
+      await appendAttachments(doc, part.attachments, errors, skipped);
+      continue;
+    }
+    const src = await PDFDocument.load(await part.blob.arrayBuffer());
+    const pages = await doc.copyPages(src, src.getPageIndices());
+    pages.forEach((p) => doc.addPage(p));
+  }
+
+  const bytes = await doc.save();
+  return {
+    blob: new Blob([bytes as BlobPart], { type: "application/pdf" }),
+    errors,
+    skipped,
+  };
+}
+
 /**
  * Append every previewable attachment to the given base PDF Blob and
  * return the merged Blob. PDFs are copied page-for-page; images become
@@ -212,52 +290,29 @@ export async function bundleAttachmentsIntoPdf(
   baseBlob: Blob,
   attachments: AttachmentMeta[],
 ): Promise<BundleResult> {
-  const label = (a: AttachmentMeta) =>
-    a.originalName ?? `attachment ${a.id}`;
-
-  const ordered = attachments.slice().sort((a, b) => a.id - b.id);
-  const mergeable = ordered.filter((a) => getAttachmentKind(a) !== "other");
-  const skipped = ordered
-    .filter((a) => getAttachmentKind(a) === "other")
-    .map(label);
-
-  if (mergeable.length === 0) {
-    return { blob: baseBlob, errors: [], skipped };
+  if (!attachments.some((a) => getAttachmentKind(a) !== "other")) {
+    return {
+      blob: baseBlob,
+      errors: [],
+      skipped: attachments.map((a) => a.originalName ?? `attachment ${a.id}`),
+    };
   }
+  return assemblePdf([
+    { label: "document", blob: baseBlob },
+    { label: "attachments", attachments },
+  ]);
+}
 
-  const errors: string[] = [];
-  const mergedDoc = await PDFDocument.load(await baseBlob.arrayBuffer());
-
-  // Sequential on purpose — this bounds peak memory to roughly one
-  // attachment at a time plus the growing document.
-  for (const att of mergeable) {
-    try {
-      const res = await fetch(`/api/attachment/${att.id}`);
-      if (!res.ok) {
-        errors.push(label(att));
-        continue;
-      }
-      const bytes = new Uint8Array(await res.arrayBuffer());
-
-      if (getAttachmentKind(att) === "pdf") {
-        const src = await PDFDocument.load(bytes);
-        const pages = await mergedDoc.copyPages(src, src.getPageIndices());
-        pages.forEach((p) => mergedDoc.addPage(p));
-      } else {
-        appendImagePage(
-          mergedDoc,
-          await embedImageBytes(mergedDoc, bytes, att.mimeType),
-        );
-      }
-    } catch {
-      errors.push(label(att));
-    }
+/** One line for a toast saying what a bundle left out, or null. */
+export function bundleNotes(result: Pick<BundleResult, "errors" | "skipped">): string | null {
+  const notes: string[] = [];
+  if (result.errors.length > 0) {
+    notes.push(`Couldn't be added: ${result.errors.join(", ")}`);
   }
-
-  const bytes = await mergedDoc.save();
-  return {
-    blob: new Blob([bytes as BlobPart], { type: "application/pdf" }),
-    errors,
-    skipped,
-  };
+  if (result.skipped.length > 0) {
+    notes.push(
+      `Only PDFs and images can be bundled — left out: ${result.skipped.join(", ")}`,
+    );
+  }
+  return notes.length > 0 ? notes.join(" · ") : null;
 }

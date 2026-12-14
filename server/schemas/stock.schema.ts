@@ -24,37 +24,30 @@ export const adjustStockSchema = z.object({
   reason: z.string().trim().min(1, "Give a reason for the adjustment").max(500),
 });
 
-export const receiveStockSchema = z
-  .object({
-    procurementId: z.string().min(1),
-    date: z.coerce.date(),
-    reference: z.string().trim().max(200).optional().nullable(),
-    lines: z
-      .array(
-        z.object({
-          gsrItemId: cuid,
-          // An existing item, or a new one to create.
-          stockItemId: cuid.nullable().optional(),
-          newItem: z.object({ name, reorderLevel }).nullable().optional(),
-          quantity: wholeNumber,
-        }),
-      )
-      .min(1)
-      .max(500),
-  })
-  .superRefine((v, ctx) => {
-    v.lines.forEach((l, i) => {
+// A stock purchase's GSR lines as received with its PO (procurement.receive).
+export const receiptLinesSchema = z
+  .array(
+    z.object({
+      gsrItemId: cuid,
+      // An existing item, or a new one to create.
+      stockItemId: cuid.nullable().optional(),
+      newItem: z.object({ name, reorderLevel }).nullable().optional(),
+      quantity: wholeNumber,
+    }),
+  )
+  .min(1)
+  .max(500)
+  .superRefine((lines, ctx) => {
+    lines.forEach((l, i) => {
       if (l.quantity > 0 && !l.stockItemId === !l.newItem) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ["lines", i, "stockItemId"],
+          path: [i, "stockItemId"],
           message: "Pick a stock item or create a new one for each line received.",
         });
       }
     });
-    if (!v.lines.some((l) => l.quantity > 0)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["lines"], message: "Enter a quantity received for at least one line." });
+    if (!lines.some((l) => l.quantity > 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter a quantity received for at least one line." });
     }
   });
-
-export type ReceiveStockInput = z.infer<typeof receiveStockSchema>;

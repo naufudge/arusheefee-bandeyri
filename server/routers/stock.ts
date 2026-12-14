@@ -4,7 +4,6 @@ import { router, permissionProcedure, protectedProcedure } from "../trpc";
 import {
   adjustStockSchema,
   createStockItemSchema,
-  receiveStockSchema,
   stockItemIdSchema,
   updateStockItemSchema,
 } from "../schemas/stock.schema";
@@ -19,9 +18,6 @@ const isUniqueViolation = (e: unknown) =>
 function nameTaken(name: string): never {
   throw new TRPCError({ code: "CONFLICT", message: `"${tidyStockName(name)}" is already a stock item.` });
 }
-
-// Generous timeout: a receipt can create several items and movements.
-const TX_OPTIONS = { timeout: 15_000 };
 
 export const stockRouter = router({
   // The register: every item with its quantity and when it last moved.
@@ -47,11 +43,11 @@ export const stockRouter = router({
     };
   }),
 
-  // Items for the GSR and receipt pickers. GSR authors and receivers need
+  // Items for the GSR and receipt pickers. GSR authors and PO receivers need
   // them without the stock register itself.
   options: protectedProcedure.query(async ({ ctx }) => {
     const perms = ctx.session.permissions ?? [];
-    if (!["stock:read", "gsr:create", "gsr:update", "stock:receive"].some((p) => perms.includes(p))) {
+    if (!["stock:read", "gsr:create", "gsr:update", "procurement:receive"].some((p) => perms.includes(p))) {
       throw new TRPCError({ code: "FORBIDDEN", message: "You don't have access to the stock list." });
     }
     return ctx.prisma.stockItem.findMany({
@@ -170,68 +166,4 @@ export const stockRouter = router({
         return { quantity: input.counted };
       }),
     ),
-
-  // Receives a stock purchase's delivered GSR lines into stock, creating any
-  // new items and remembering each line's item for the next delivery.
-  receive: permissionProcedure("stock:receive")
-    .input(receiveStockSchema)
-    .mutation(async ({ ctx, input }) => {
-      const procurement = await ctx.prisma.procurement.findUnique({
-        where: { id: input.procurementId },
-        select: {
-          id: true,
-          title: true,
-          isStock: true,
-          gsrForm: { select: { gsrFormNum: true, items: { select: { id: true } } } },
-        },
-      });
-      if (!procurement) throw new TRPCError({ code: "NOT_FOUND", message: "Procurement not found" });
-      if (!procurement.isStock) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: `"${procurement.title}" isn't a purchase for stock.` });
-      }
-      if (!procurement.gsrForm) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Add the requisition (GSR form) before receiving stock." });
-      }
-      const lineIds = new Set(procurement.gsrForm.items.map((i) => i.id));
-      if (input.lines.some((l) => !lineIds.has(l.gsrItemId))) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "The requisition has changed. Reload the page and try again." });
-      }
-      const date = dayOnly(input.date);
-      const reference = input.reference?.trim() || `GSR ${procurement.gsrForm.gsrFormNum}`;
-
-      return ctx.prisma.$transaction(async (tx) => {
-        let received = 0;
-        for (const line of input.lines) {
-          if (line.quantity === 0) continue;
-          let stockItemId = line.stockItemId ?? null;
-          if (!stockItemId && line.newItem) {
-            // An item of that name already in stock is used rather than duplicated.
-            const name = tidyStockName(line.newItem.name);
-            const existing = await tx.stockItem.findUnique({ where: { nameKey: stockNameKey(name) }, select: { id: true } });
-            stockItemId =
-              existing?.id ??
-              (
-                await tx.stockItem.create({
-                  data: { name, nameKey: stockNameKey(name), reorderLevel: line.newItem.reorderLevel ?? null },
-                  select: { id: true },
-                })
-              ).id;
-          } else if (stockItemId && !(await tx.stockItem.findUnique({ where: { id: stockItemId }, select: { id: true } }))) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: "A picked stock item no longer exists. Reload and try again." });
-          }
-          await applyMovement(tx, {
-            stockItemId: stockItemId!,
-            kind: "RECEIPT",
-            quantity: line.quantity,
-            date,
-            reference,
-            procurementId: procurement.id,
-            actorId: ctx.session.user.id,
-          });
-          await tx.gSRItem.update({ where: { id: line.gsrItemId }, data: { stockItemId } });
-          received += 1;
-        }
-        return { received };
-      }, TX_OPTIONS);
-    }),
 });
