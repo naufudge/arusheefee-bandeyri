@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { AttachmentViewerModal } from "@/components/attachments/AttachmentViewerModal";
 import { AttachmentPreview } from "@/components/attachments/AttachmentPreview";
 import { getAttachmentKind, isPreviewable } from "@/lib/attachment-kind";
+import type { PoFileType } from "@/lib/procurement";
 
 type Attachment = {
   id: number;
@@ -29,8 +30,15 @@ type Attachment = {
 };
 
 interface AttachmentSectionProps {
-  referenceType: "pv" | "petty_cash" | "price_evaluation";
+  referenceType: "pv" | "petty_cash" | "price_evaluation" | PoFileType;
   referenceId: string;
+  /** Heading; "Reference documents" by default. */
+  title?: string;
+  /** File picker filter, e.g. "application/pdf,image/png,image/jpeg". */
+  accept?: string;
+  descriptionPlaceholder?: string;
+  /** Called after a file is added or removed (e.g. to refresh counts). */
+  onChange?: () => void;
   /** If false, the upload widget is hidden (e.g. no read permission). */
   canAdd?: boolean;
   /**
@@ -62,6 +70,10 @@ interface AttachmentSectionProps {
 export function AttachmentSection({
   referenceType,
   referenceId,
+  title = "Reference documents",
+  accept,
+  descriptionPlaceholder = "Description (e.g. PO #1234)",
+  onChange,
   canAdd = true,
   canDelete = true,
   embedViewer = false,
@@ -155,6 +167,7 @@ export function AttachmentSection({
       setDescription("");
       toast({ title: "Attached", description: desc });
       await load();
+      onChange?.();
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -176,6 +189,7 @@ export function AttachmentSection({
       }
       toast({ title: "Attachment removed" });
       await load();
+      onChange?.();
     } finally {
       setBusy(false);
     }
@@ -189,7 +203,7 @@ export function AttachmentSection({
       <header className="flex items-center justify-between border-b px-4 py-3">
         <div className="flex items-center gap-2">
           <Paperclip className="size-4 text-muted-foreground" />
-          <h3 className="text-sm font-semibold">Reference documents</h3>
+          <h3 className="text-sm font-semibold">{title}</h3>
           <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
             {items.length}
           </span>
@@ -201,13 +215,14 @@ export function AttachmentSection({
           <Input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Description (e.g. PO #1234)"
+            placeholder={descriptionPlaceholder}
             className="h-9 text-sm"
             disabled={busy}
           />
           <input
             ref={inputRef}
             type="file"
+            accept={accept}
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];

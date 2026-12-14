@@ -403,6 +403,8 @@ model Attachment {
   reference_type     String
   sharepointUrl      String?
   createdBy          Staff    @relation(fields: [createdById], references: [id])
+
+  @@index([reference_type, reference_id])
 }
 
 // ----- PV Templates -----
@@ -558,6 +560,8 @@ enum StockMovementKind {
   ISSUE
   ISSUE_REVERSED
   ADJUSTMENT
+  // A purchase order's receipt undone.
+  RECEIPT_REVERSED
 }
 
 enum GsrStockPurpose {
@@ -989,17 +993,29 @@ model CeaItem {
 // `procurementId`, so every module still works on its own; deleting a
 // procurement unlinks its documents rather than deleting them. Status is
 // derived from the documents (lib/procurement.ts), not stored.
+//
+// Its purchase order is recorded here rather than linked: the PO number,
+// the receipt, and the payment request the receipt raises. The PO and
+// invoice files are Attachments (procurement_po / procurement_invoice).
 model Procurement {
   id      String  @id @default(cuid())
   title   String // e.g. "Printer Servicing"
   notes   String?
   // An asset purchase also goes through asset creation and registration.
   isAsset Boolean @default(false)
-  // A purchase for stock: its delivered GSR lines are received into stock.
+  // A purchase for stock: receiving its PO receives the GSR lines into stock.
   isStock Boolean @default(false)
   // The purchase order, once issued. PVs with this PO number belong here
   // (server/lib/procurement.ts links them).
   poNum   String? @unique
+
+  // Set when the PO is received (the date entered, and the receiving
+  // document's number). Who did it is on the PO_RECEIVED event.
+  poReceivedAt      DateTime?
+  poReceivingDocNum String?
+  // A received PO's payment request is open until a PV joins, unless Budget
+  // staff close it (the reason is on the PAYMENT_REQUEST_CLOSED event).
+  paymentRequestClosedAt DateTime?
 
   createdById String?
   createdBy   Staff?  @relation("ProcurementCreatedBy", fields: [createdById], references: [id])
@@ -1011,6 +1027,7 @@ model Procurement {
   assetCreations     AssetCreation[]
   capitalExpenditure CapitalExpenditure?
   stockMovements     StockMovement[]
+  approvalEvents     ApprovalEvent[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1226,6 +1243,10 @@ enum ApprovalEventKind {
   FIYES_CALLED_BACK
   FIYES_APPROVED
   FIYES_REJECTED
+  PO_NUMBER_CHANGED
+  PO_RECEIVED
+  PO_RECEIPT_UNDONE
+  PAYMENT_REQUEST_CLOSED
 }
 
 // Polymorphic timeline table. Exactly one of `pvId` / `pettyCashId` is
@@ -1243,6 +1264,7 @@ model ApprovalEvent {
   assetCreationId      String?
   capitalExpenditureId String?
   fiyesReturnId        String?
+  procurementId        String?
   pettyCashRole        String?
   actorId              String
   comment              String?
@@ -1256,6 +1278,7 @@ model ApprovalEvent {
   assetCreation      AssetCreation?      @relation(fields: [assetCreationId], references: [id], onDelete: Cascade)
   capitalExpenditure CapitalExpenditure? @relation(fields: [capitalExpenditureId], references: [id], onDelete: Cascade)
   fiyesReturn        FiyesReturn?        @relation(fields: [fiyesReturnId], references: [id], onDelete: Cascade)
+  procurement        Procurement?        @relation(fields: [procurementId], references: [id], onDelete: Cascade)
   actor              Staff               @relation("ApprovalActor", fields: [actorId], references: [id])
 
   @@index([pvId, createdAt])
@@ -1266,5 +1289,6 @@ model ApprovalEvent {
   @@index([assetCreationId, createdAt])
   @@index([capitalExpenditureId, createdAt])
   @@index([fiyesReturnId, createdAt])
+  @@index([procurementId, createdAt])
   @@map("approval_events")
 }

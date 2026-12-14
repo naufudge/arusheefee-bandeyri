@@ -19,19 +19,8 @@ const LABEL = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-fo
 interface ProcurementDialogProps {
   trigger: React.ReactNode;
   /** Existing procurement to edit; omit to start a new one. */
-  procurement?: {
-    id: string;
-    title: string;
-    notes: string | null;
-    isAsset: boolean;
-    isStock: boolean;
-    poNum: string | null;
-  };
+  procurement?: { id: string; title: string; notes: string | null; isAsset: boolean; isStock: boolean };
 }
-
-// "2 PVs with PO 1506260014 were added."
-const linkedNote = (count: number, po: string) =>
-  count > 0 ? `${count} PV${count === 1 ? "" : "s"} with PO ${po} ${count === 1 ? "was" : "were"} added.` : undefined;
 
 /** Start a procurement (then open it), or rename an existing one. */
 export function ProcurementDialog({ trigger, procurement }: ProcurementDialogProps) {
@@ -43,7 +32,6 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
-  const [poNum, setPoNum] = useState("");
   const [isAsset, setIsAsset] = useState(false);
   const [isStock, setIsStock] = useState(false);
 
@@ -51,7 +39,6 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
     if (next) {
       setTitle(procurement?.title ?? "");
       setNotes(procurement?.notes ?? "");
-      setPoNum(procurement?.poNum ?? "");
       setIsAsset(procurement?.isAsset ?? false);
       setIsStock(procurement?.isStock ?? false);
     }
@@ -67,17 +54,10 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
   const onError = (err: { message: string }) =>
     toast({ title: "Could not save", description: err.message });
 
-  // PVs that join by PO number change their own pages too.
-  const refreshPvs = (count: number) => {
-    if (count > 0) queryClient.invalidateQueries({ queryKey: trpc.pv.pathKey() });
-  };
-
   const createMutation = useMutation(
     trpc.procurement.create.mutationOptions({
-      onSuccess: ({ id, linkedPvs }, vars) => {
-        if (linkedPvs > 0) toast({ title: "Procurement created", description: linkedNote(linkedPvs, vars.poNum ?? "") });
+      onSuccess: ({ id }) => {
         refresh();
-        refreshPvs(linkedPvs);
         setOpen(false);
         router.push(`/procurement/${id}`);
       },
@@ -86,10 +66,9 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
   );
   const updateMutation = useMutation(
     trpc.procurement.update.mutationOptions({
-      onSuccess: ({ linkedPvs }, vars) => {
-        toast({ title: "Procurement updated", description: linkedNote(linkedPvs, vars.poNum ?? "") });
+      onSuccess: () => {
+        toast({ title: "Procurement updated" });
         refresh();
-        refreshPvs(linkedPvs);
         setOpen(false);
       },
       onError,
@@ -103,7 +82,7 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
       toast({ title: "Give the procurement a title" });
       return;
     }
-    const payload = { title: title.trim(), notes: notes.trim() || null, poNum: poNum.trim() || null, isAsset, isStock };
+    const payload = { title: title.trim(), notes: notes.trim() || null, isAsset, isStock };
     if (procurement) updateMutation.mutate({ id: procurement.id, ...payload });
     else createMutation.mutate(payload);
   }
@@ -120,8 +99,8 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
             </DialogTitle>
             <DialogDescription className="mt-1 text-sm text-muted-foreground">
               {isEdit
-                ? "Rename it, add its PO number, update its notes, or change whether it's an asset or stock purchase."
-                : "Name the purchase, then add its GSR, price evaluation and PVs — and, for an asset, its asset creation forms and register entries; for stock, its receipts."}
+                ? "Rename it, update its notes, or change whether it's an asset or stock purchase."
+                : "Name the purchase, then add its GSR, price evaluation, purchase order and PVs — and, for an asset, its asset creation forms, CEA and register entries."}
             </DialogDescription>
           </div>
           <div className="grid gap-5 px-6 py-6">
@@ -137,23 +116,6 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
                 maxLength={200}
                 className="h-9 text-sm"
               />
-            </div>
-            <div className="grid gap-1.5">
-              <label htmlFor="proc-po" className={LABEL}>
-                PO number <span className="ml-1 normal-case tracking-normal">(optional)</span>
-              </label>
-              <Input
-                id="proc-po"
-                value={poNum}
-                onChange={(e) => setPoNum(e.target.value)}
-                placeholder="e.g. 1506260014"
-                maxLength={50}
-                autoComplete="off"
-                className="h-9 font-mono text-sm"
-              />
-              <p className="text-xs text-muted-foreground">
-                Add it once the purchase order is issued. PVs with this PO number are added to the procurement.
-              </p>
             </div>
             <div className="grid gap-1.5">
               <label htmlFor="proc-notes" className={LABEL}>

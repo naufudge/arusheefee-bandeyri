@@ -13,10 +13,11 @@ import { PERMISSIONS } from "@/lib/permissions";
 const CreatePV = ({
   searchParams,
 }: {
-  searchParams: Promise<{ procurementId?: string }>;
+  searchParams: Promise<{ procurementId?: string; po?: string; vendor?: string }>;
 }) => {
-  // Opened from a procurement's "Create …" button.
-  const { procurementId } = use(searchParams);
+  // Opened from a procurement's "Create …" button, or from a payment
+  // request (its PO number and vendor).
+  const { procurementId, po, vendor } = use(searchParams);
   const router = useRouter();
   const hasAccess = useHasPermission(PERMISSIONS.PV_CREATE);
 
@@ -60,7 +61,13 @@ const CreatePV = ({
       {/* Body */}
       <div className="mx-auto mt-8 max-w-3xl pb-16">
         <ProcurementContextBanner procurementId={procurementId} />
-        <PvForm procurementId={procurementId} />
+        {po && !procurementId && (
+          <div className="mb-6 rounded-md border bg-card px-4 py-3 text-sm">
+            For <span className="font-mono font-medium">PO {po}</span>: the PV joins that purchase&apos;s
+            procurement when saved, and its payment request clears.
+          </div>
+        )}
+        <PvForm procurementId={procurementId} prefill={po ? { poNum: po, vendor } : undefined} />
       </div>
     </div>
   );

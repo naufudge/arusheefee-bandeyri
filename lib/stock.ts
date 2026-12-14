@@ -23,6 +23,7 @@ export const MOVEMENT_LABEL: Record<StockMovementKind, string> = {
   ISSUE: "Issue",
   ISSUE_REVERSED: "Issue reversed",
   ADJUSTMENT: "Adjustment",
+  RECEIPT_REVERSED: "Receipt reversed",
 };
 
 export const GSR_STOCK_PURPOSE_LABEL: Record<GsrStockPurpose, string> = {

@@ -123,3 +123,88 @@ export async function reverseGsrStock(tx: Tx, gsr: Pick<GsrForStock, "id" | "gsr
     }
   }
 }
+
+/** A stock purchase's GSR line as received: into an existing item, or a new one. */
+export type ReceiptLine = {
+  gsrItemId: string;
+  stockItemId?: string | null;
+  newItem?: { name: string; reorderLevel?: number | null } | null;
+  quantity: number;
+};
+
+/**
+ * Receives a stock purchase's delivered GSR lines into stock (its PO being
+ * received), creating any new items and remembering each line's item.
+ * Returns how many lines were received.
+ */
+export async function receiveIntoStock(
+  tx: Tx,
+  r: { procurementId: string; lines: ReceiptLine[]; date: Date; reference: string; actorId: string },
+): Promise<number> {
+  let received = 0;
+  for (const line of r.lines) {
+    if (line.quantity === 0) continue;
+    let stockItemId = line.stockItemId ?? null;
+    if (!stockItemId && line.newItem) {
+      // An item of that name already in stock is used rather than duplicated.
+      const name = tidyStockName(line.newItem.name);
+      const existing = await tx.stockItem.findUnique({ where: { nameKey: stockNameKey(name) }, select: { id: true } });
+      stockItemId =
+        existing?.id ??
+        (
+          await tx.stockItem.create({
+            data: { name, nameKey: stockNameKey(name), reorderLevel: line.newItem.reorderLevel ?? null },
+            select: { id: true },
+          })
+        ).id;
+    } else if (stockItemId && !(await tx.stockItem.findUnique({ where: { id: stockItemId }, select: { id: true } }))) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "A picked stock item no longer exists. Reload and try again." });
+    }
+    if (!stockItemId) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Pick a stock item or create a new one for each line received." });
+    }
+    await applyMovement(tx, {
+      stockItemId,
+      kind: "RECEIPT",
+      quantity: line.quantity,
+      date: r.date,
+      reference: r.reference,
+      procurementId: r.procurementId,
+      actorId: r.actorId,
+    });
+    await tx.gSRItem.update({ where: { id: line.gsrItemId }, data: { stockItemId } });
+    received += 1;
+  }
+  return received;
+}
+
+/**
+ * Takes back what a procurement's PO receipt put into stock (the receipt
+ * undone). Fails, changing nothing, if some of it has been issued since.
+ */
+export async function reverseProcurementReceipts(
+  tx: Tx,
+  r: { procurementId: string; reference: string; note: string; actorId: string },
+) {
+  const net = await tx.stockMovement.groupBy({
+    by: ["stockItemId"],
+    where: { procurementId: r.procurementId, kind: { in: ["RECEIPT", "RECEIPT_REVERSED"] } },
+    _sum: { quantity: true },
+  });
+  const date = new Date();
+  for (const row of net) {
+    const got = row._sum.quantity ?? 0;
+    if (got > 0) {
+      await applyMovement(tx, {
+        stockItemId: row.stockItemId,
+        kind: "RECEIPT_REVERSED",
+        quantity: -got,
+        date,
+        reference: r.reference,
+        note: r.note,
+        procurementId: r.procurementId,
+        actorId: r.actorId,
+      });
+    }
+  }
+}

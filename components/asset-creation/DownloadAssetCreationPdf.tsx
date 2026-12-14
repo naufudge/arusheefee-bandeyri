@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { format } from "date-fns";
 import { Download, Loader2 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/lib/trpc";
 import { useToast } from "@/hooks/use-toast";
 import { requestTypeLabel } from "@/lib/asset-creation";
@@ -70,6 +70,23 @@ export function toAssetCreationPdfData(ac: AssetCreationPdfPayload): AssetCreati
   };
 }
 
+/** The set's PDF, from any of its form numbers. A procurement's PV bundles it too. */
+export async function buildAssetCreationPdf(
+  queryClient: QueryClient,
+  trpc: ReturnType<typeof useTRPC>,
+  formNum: string,
+): Promise<{ blob: Blob; forms: AssetCreationPdfPayload["forms"] }> {
+  const ac = await queryClient.fetchQuery(
+    trpc.assetCreation.pdfPayload.queryOptions({ formNum }),
+  );
+  const [{ renderPdfBlob }, { default: AssetCreationPdf }] = await Promise.all([
+    import("@/lib/pdf-render"),
+    import("./AssetCreationPdf"),
+  ]);
+  const blob = await renderPdfBlob(<AssetCreationPdf data={toAssetCreationPdfData(ac)} />);
+  return { blob, forms: ac.forms };
+}
+
 interface Props {
   /** Any of the set's form numbers. */
   formNum: string;
@@ -87,20 +104,13 @@ export function DownloadAssetCreationPdf({ formNum, withLabel }: Props) {
     if (busy) return;
     setBusy(true);
     try {
-      const ac = await queryClient.fetchQuery(
-        trpc.assetCreation.pdfPayload.queryOptions({ formNum }),
-      );
-      const [{ renderPdfBlob }, { default: AssetCreationPdf }] = await Promise.all([
-        import("@/lib/pdf-render"),
-        import("./AssetCreationPdf"),
-      ]);
-      const blob = await renderPdfBlob(<AssetCreationPdf data={toAssetCreationPdfData(ac)} />);
+      const { blob, forms } = await buildAssetCreationPdf(queryClient, trpc, formNum);
 
-      const first = ac.forms[0]?.formNum ?? formNum;
+      const first = forms[0]?.formNum ?? formNum;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `asset_creation_form_${first.replace(/\//g, "-")}${ac.forms.length > 1 ? `_x${ac.forms.length}` : ""}.pdf`;
+      a.download = `asset_creation_form_${first.replace(/\//g, "-")}${forms.length > 1 ? `_x${forms.length}` : ""}.pdf`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

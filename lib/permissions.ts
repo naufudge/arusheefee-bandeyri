@@ -89,6 +89,10 @@ export const PERMISSIONS = {
   PROCUREMENT_CREATE: "procurement:create",
   PROCUREMENT_UPDATE: "procurement:update",
   PROCUREMENT_DELETE: "procurement:delete",
+  // The purchase order stage: its number and files, and receiving it (which
+  // receives a stock purchase into stock and raises the payment request).
+  PROCUREMENT_PURCHASE_ORDER: "procurement:purchase_order",
+  PROCUREMENT_RECEIVE: "procurement:receive",
 
   // ----- Price Evaluation -----
   // Procurement quote comparison with a sequential sign-off. Send /
@@ -134,15 +138,14 @@ export const PERMISSIONS = {
 
   // ----- Stock -----
   // Stock items and their ledger. Issues come from completed Issue from
-  // stock GSRs (no permission of their own); receiving a stock purchase is
-  // gated separately so only the staff who manage stock add deliveries.
+  // stock GSRs (no permission of their own); deliveries come from receiving
+  // a stock purchase's PO (`procurement:receive`).
   STOCK_READ: "stock:read",
   STOCK_CREATE: "stock:create",
   STOCK_UPDATE: "stock:update",
   STOCK_DELETE: "stock:delete",
   STOCK_IMPORT: "stock:import",
   STOCK_EXPORT: "stock:export",
-  STOCK_RECEIVE: "stock:receive",
 
   STAFF_READ: "staff:read",
   STAFF_CREATE: "staff:create",
@@ -417,7 +420,7 @@ export const PERMISSION_GROUPS: {
         key: PERMISSIONS.PROCUREMENT_READ,
         label: "View procurements",
         description:
-          "Browse procurements and see each one's documents (GSR, price evaluation, asset creation forms, assets, PVs) and progress.",
+          "Browse procurements and see each one's documents (GSR, price evaluation, asset creation forms, CEA, purchase order and invoices, assets, PVs) and progress.",
       },
       {
         key: PERMISSIONS.PROCUREMENT_CREATE,
@@ -435,6 +438,18 @@ export const PERMISSION_GROUPS: {
         label: "Delete procurement",
         description:
           "Remove a procurement. Its documents are kept, just no longer grouped.",
+      },
+      {
+        key: PERMISSIONS.PROCUREMENT_PURCHASE_ORDER,
+        label: "Manage purchase orders",
+        description:
+          "Set a procurement's PO number and upload or remove its PO and invoices (until it's received).",
+      },
+      {
+        key: PERMISSIONS.PROCUREMENT_RECEIVE,
+        label: "Receive purchase orders",
+        description:
+          "Mark a purchase order received with its receiving document number, receiving a stock purchase into stock. This raises the payment request for Budget staff.",
       },
     ],
   },
@@ -565,11 +580,6 @@ export const PERMISSION_GROUPS: {
         key: PERMISSIONS.STOCK_EXPORT,
         label: "Export stock",
         description: "Download the stock register as a .xlsx count sheet.",
-      },
-      {
-        key: PERMISSIONS.STOCK_RECEIVE,
-        label: "Receive stock",
-        description: "Receive delivered stock purchases into stock from their procurement.",
       },
     ],
   },

@@ -44,13 +44,13 @@ import {
 import { StageTracker, ProcurementStatusPill } from "@/components/procurement/StageTracker";
 import { ProcurementDialog } from "@/components/procurement/ProcurementDialog";
 import { LinkDocumentDialog } from "@/components/procurement/LinkDocumentDialog";
-import { StockReceiptSection } from "@/components/procurement/StockReceiptSection";
+import { PurchaseOrderSection } from "@/components/procurement/PurchaseOrderSection";
 import type { ProcurementSummary } from "@/components/procurement/types";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useToast } from "@/hooks/use-toast";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 import { useTRPC } from "@/lib/trpc";
-import { receivedPerLine, visibleStages, type ProcurementDocType, type ProcurementStageKey } from "@/lib/procurement";
+import { visibleStages, type ProcurementDocType, type ProcurementStageKey } from "@/lib/procurement";
 import { formatNumberWithCommas } from "@/utils/helpers";
 
 const money = (n: number) => formatNumberWithCommas(n) ?? "0.00";
@@ -123,7 +123,8 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
   const hasAccess = useHasPermission(PERMISSIONS.PROCUREMENT_READ);
   const canUpdate = useHasPermission(PERMISSIONS.PROCUREMENT_UPDATE);
   const canDelete = useHasPermission(PERMISSIONS.PROCUREMENT_DELETE);
-  const canReceive = useHasPermission(PERMISSIONS.STOCK_RECEIVE);
+  const canManagePo = useHasPermission(PERMISSIONS.PROCUREMENT_PURCHASE_ORDER);
+  const canReceive = useHasPermission(PERMISSIONS.PROCUREMENT_RECEIVE);
   const perms = {
     [PERMISSIONS.GSR_CREATE]: useHasPermission(PERMISSIONS.GSR_CREATE),
     [PERMISSIONS.PRICEEVAL_CREATE]: useHasPermission(PERMISSIONS.PRICEEVAL_CREATE),
@@ -202,9 +203,9 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
                   <AlertDialogHeader>
                     <AlertDialogTitle>Delete “{p.title}”?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      The procurement is removed. Its documents — GSR, price evaluation, asset
-                      creation forms, assets and PVs — are kept; they just won&apos;t be grouped any
-                      more.
+                      The procurement is removed with its PO number and PO and invoice files. Its
+                      documents — GSR, price evaluation, asset creation forms, CEA, assets and PVs —
+                      are kept; they just won&apos;t be grouped any more.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="gap-2">
@@ -298,15 +299,17 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
               <StageTracker progress={p.progress} detail={trackerDetail(p)} />
             </section>
 
-            {visibleStages(p.isAsset, p.isStock).map((stage, i) => {
-              if (stage.key === "stockReceipt") {
-                return <StockReceiptSection key={stage.key} p={p} index={i} canReceive={canReceive} />;
+            {visibleStages(p.isAsset).map((stage, i) => {
+              if (stage.key === "purchaseOrder") {
+                return (
+                  <PurchaseOrderSection key={stage.key} p={p} index={i} canManage={canManagePo} canReceive={canReceive} />
+                );
               }
               const ui = STAGE_UI[stage.key];
               const rows = stageRows(p, stage.key);
               const canAddMore = stage.multiple || rows.length === 0;
               const Icon = ui.icon;
-              const note = stage.key === "pv" && p.poNum ? `PVs with PO ${p.poNum} are added automatically` : ui.note;
+              const note = stage.key === "pv" ? paymentNote(p) : ui.note;
               return (
                 <section key={stage.key} className="rounded-md border bg-card">
                   <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
@@ -386,7 +389,7 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
               <p className="rounded-md border border-dashed px-4 py-3 text-xs text-muted-foreground sm:px-5">
                 Buying an asset or stock? Use <span className="font-medium text-foreground">Edit</span> to
                 mark this as an asset purchase (adds asset creation and registration) or a purchase for
-                stock (adds a stock receipt stage) before payment.
+                stock (receiving its PO receives the items into stock).
               </p>
             )}
           </>
@@ -412,17 +415,24 @@ function trackerDetail(p: ProcurementSummary): Partial<Record<ProcurementStageKe
       ? `${p.capitalExpenditure.ceaNum} · ${p.capitalExpenditure.status === "SIGNED" ? "Signed" : "Draft"}`
       : undefined,
     asset: p.assets.length ? `${p.assets.length} asset${p.assets.length === 1 ? "" : "s"}` : undefined,
-    stockReceipt: stockReceiptDetail(p),
+    purchaseOrder: p.poReceivedAt
+      ? `PO ${p.poNum} · Received ${format(new Date(p.poReceivedAt), "d MMM")}`
+      : p.poNum
+        ? `PO ${p.poNum} · Awaiting delivery`
+        : undefined,
   };
 }
 
-// "3 of 5 lines received", once anything has been received.
-function stockReceiptDetail(p: ProcurementSummary): string | undefined {
-  const lines = p.gsrForm?.items ?? [];
-  if (p.stockReceipts.length === 0 || lines.length === 0) return undefined;
-  const got = receivedPerLine(lines, p.stockReceipts);
-  const done = lines.filter((l, i) => got[i] >= l.requestedQty).length;
-  return `${done} of ${lines.length} line${lines.length === 1 ? "" : "s"} received`;
+// The Payment stage's note: the payment request, and PVs joining by PO number.
+function paymentNote(p: ProcurementSummary): string | undefined {
+  const request =
+    p.paymentRequest === "open" && p.poReceivedAt
+      ? `Payment requested ${format(new Date(p.poReceivedAt), "d MMM yyyy")} · waiting for a PV`
+      : p.paymentRequest === "closed"
+        ? "Payment request closed without a PV"
+        : null;
+  const joins = p.poNum ? `PVs with PO ${p.poNum} are added automatically` : null;
+  return [request, joins].filter(Boolean).join(" · ") || undefined;
 }
 
 // "1506/2026/009–013 · Awaiting SAP update", or "2 sets · 1 completed".

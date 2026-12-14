@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient, type StockMovementKind } from "@prisma/client";
 import { router, permissionProcedure } from "../trpc";
 import {
   createProcurementSchema,
@@ -8,10 +8,26 @@ import {
   linkCandidatesSchema,
   linkDocumentSchema,
   unlinkDocumentSchema,
+  setPurchaseOrderSchema,
+  receivePurchaseOrderSchema,
+  procurementReasonSchema,
 } from "../schemas/procurement.schema";
-import { assertGsrFitsProcurement, assertProcurementSlot, pvProcurementId, tidyPoNum } from "../lib/procurement";
-import { procurementProgress, type ProcurementDocType } from "@/lib/procurement";
+import {
+  assertGsrFitsProcurement,
+  assertProcurementSlot,
+  openPaymentRequestWhere,
+  pvProcurementId,
+  tidyPoNum,
+} from "../lib/procurement";
+import { receiveIntoStock, reverseProcurementReceipts } from "../lib/stock";
+import {
+  PO_FILE_TYPES,
+  paymentRequestState,
+  procurementProgress,
+  type ProcurementDocType,
+} from "@/lib/procurement";
 import { requirePermission } from "@/lib/permissions";
+import { deleteFile } from "@/lib/sharepoint";
 import { createForGsrSchema } from "../schemas/procurement.schema";
 import { computeComparison, ratesByPosition } from "@/lib/price-eval";
 import { formNumRange } from "@/lib/asset-creation";
@@ -40,11 +56,12 @@ const docsInclude = {
       },
     },
   },
-  // A stock purchase's deliveries into stock.
+  // A stock purchase's deliveries into stock (and any receipt undone).
   stockMovements: {
-    where: { kind: "RECEIPT" },
+    where: { kind: { in: ["RECEIPT", "RECEIPT_REVERSED"] as StockMovementKind[] } },
     select: {
       id: true,
+      kind: true,
       date: true,
       quantity: true,
       reference: true,
@@ -161,6 +178,7 @@ function summarize(p: WithDocs) {
       : null,
     stockReceipts: p.stockMovements.map((m) => ({
       id: m.id,
+      kind: m.kind,
       date: m.date,
       quantity: m.quantity,
       reference: m.reference,
@@ -215,11 +233,15 @@ function summarize(p: WithDocs) {
     isAsset: p.isAsset,
     isStock: p.isStock,
     poNum: p.poNum,
+    poReceivedAt: p.poReceivedAt,
+    poReceivingDocNum: p.poReceivingDocNum,
+    paymentRequestClosedAt: p.paymentRequestClosedAt,
+    paymentRequest: paymentRequestState({ ...p, pvCount: p.pvs.length }),
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     createdBy: p.createdBy,
     ...docs,
-    progress: procurementProgress({ isAsset: p.isAsset, isStock: p.isStock, ...docs }),
+    progress: procurementProgress({ isAsset: p.isAsset, poNum: p.poNum, poReceivedAt: p.poReceivedAt, ...docs }),
   };
 }
 
@@ -278,6 +300,30 @@ async function linkPoPvs(tx: Tx, procurementId: string, po: string | null): Prom
   }
   const { count } = await tx.pV.updateMany({ where: { poNum: po, procurementId: null }, data: { procurementId } });
   return count;
+}
+
+// Receiving can create several stock items and movements.
+const TX_OPTIONS = { timeout: 15_000 };
+
+/** UTC midnight of the picked day, so a date can't shift across the timezone. */
+const dayOnly = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+
+// "PO set to X", "PO changed from X to Y" or "PO X removed".
+function poChange(from: string | null, to: string | null): string {
+  if (!from) return `PO set to ${to}`;
+  if (!to) return `PO ${from} removed`;
+  return `PO changed from ${from} to ${to}`;
+}
+
+/** How many PO files and invoices the procurement has. */
+async function poFileCounts(db: Pick<PrismaClient, "attachment">, id: string) {
+  const rows = await db.attachment.groupBy({
+    by: ["reference_type"],
+    where: { reference_id: id, reference_type: { in: [PO_FILE_TYPES.po, PO_FILE_TYPES.invoice] } },
+    _count: { _all: true },
+  });
+  const count = (type: string) => rows.find((r) => r.reference_type === type)?._count._all ?? 0;
+  return { po: count(PO_FILE_TYPES.po), invoice: count(PO_FILE_TYPES.invoice) };
 }
 
 async function findOr404(db: PrismaClient, id: string) {
@@ -374,34 +420,37 @@ export const procurementRouter = router({
     return rows.map(summarize);
   }),
 
+  // Also what the purchase order stage needs: its file counts and the
+  // procurement's events (PO number changes, receipt, payment request).
   getById: permissionProcedure("procurement:read")
     .input(procurementIdSchema)
-    .query(async ({ ctx, input }) => summarize(await findOr404(ctx.prisma, input.id))),
+    .query(async ({ ctx, input }) => {
+      const [p, files, events] = await Promise.all([
+        findOr404(ctx.prisma, input.id),
+        poFileCounts(ctx.prisma, input.id),
+        ctx.prisma.approvalEvent.findMany({
+          where: { procurementId: input.id },
+          include: { actor: { select: { id: true, name: true, designation: true } } },
+          orderBy: { createdAt: "asc" },
+        }),
+      ]);
+      return { ...summarize(p), poFileCount: files.po, invoiceCount: files.invoice, events };
+    }),
 
   create: permissionProcedure("procurement:create")
     .input(createProcurementSchema)
     .mutation(async ({ ctx, input }) => {
       assertOneKind(input);
-      const po = tidyPoNum(input.poNum);
-      await assertPoFree(ctx.prisma, po);
-      try {
-        return await ctx.prisma.$transaction(async (tx) => {
-          const p = await tx.procurement.create({
-            data: {
-              title: input.title,
-              notes: input.notes?.trim() || null,
-              isAsset: input.isAsset,
-              isStock: input.isStock,
-              poNum: po,
-              createdById: ctx.session.user.id,
-            },
-            select: { id: true },
-          });
-          return { id: p.id, linkedPvs: await linkPoPvs(tx, p.id, po) };
-        });
-      } catch (e) {
-        throw poTaken(e, po);
-      }
+      return ctx.prisma.procurement.create({
+        data: {
+          title: input.title,
+          notes: input.notes?.trim() || null,
+          isAsset: input.isAsset,
+          isStock: input.isStock,
+          createdById: ctx.session.user.id,
+        },
+        select: { id: true },
+      });
     }),
 
   // Starts a stock purchase for a Purchase for stock GSR and links the GSR
@@ -455,11 +504,11 @@ export const procurementRouter = router({
             "This procurement has asset creation forms, a CEA form or assets. Unlink them before marking it as not an asset purchase.",
         });
       }
-      // Received stock stays received.
-      if (p.isStock && !input.isStock && p.stockMovements.length > 0) {
+      // A received PO received stock (or didn't): its kind is settled.
+      if (p.poReceivedAt && p.isStock !== input.isStock) {
         throw new TRPCError({
           code: "CONFLICT",
-          message: "Stock has been received for this procurement, so it stays a purchase for stock.",
+          message: `The purchase order has been received, so this ${p.isStock ? "stays" : "can't become"} a purchase for stock. Undo the receipt first.`,
         });
       }
       if (p.gsrForm && p.isStock !== input.isStock) {
@@ -473,36 +522,221 @@ export const procurementRouter = router({
           });
         }
       }
-      // Left out, the PO number stays as it is.
-      const po = input.poNum === undefined ? p.poNum : tidyPoNum(input.poNum);
-      await assertPoFree(ctx.prisma, po, input.id);
+      await ctx.prisma.procurement.update({
+        where: { id: input.id },
+        data: {
+          title: input.title,
+          notes: input.notes?.trim() || null,
+          isAsset: input.isAsset,
+          isStock: input.isStock,
+        },
+      });
+      return { id: input.id };
+    }),
+
+  // The documents stay; their link is cleared (ON DELETE SET NULL). The PO
+  // and invoice files go with it. A received PO must be undone first, so
+  // its stock comes back out.
+  delete: permissionProcedure("procurement:delete")
+    .input(procurementIdSchema)
+    .mutation(async ({ ctx, input }) => {
+      await findOr404(ctx.prisma, input.id);
+      const fileWhere = {
+        reference_id: input.id,
+        reference_type: { in: [PO_FILE_TYPES.po, PO_FILE_TYPES.invoice] },
+      };
+      const files = await ctx.prisma.$transaction(async (tx) => {
+        const rows = await tx.attachment.findMany({ where: fileWhere, select: { sharepointFileName: true } });
+        await tx.attachment.deleteMany({ where: fileWhere });
+        const { count } = await tx.procurement.deleteMany({ where: { id: input.id, poReceivedAt: null } });
+        if (count === 0) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Its purchase order has been received. Undo the receipt before deleting the procurement.",
+          });
+        }
+        return rows;
+      });
+      // After commit; a file left behind in SharePoint is harmless.
+      await Promise.allSettled(
+        files.flatMap((f) => (f.sharepointFileName ? [deleteFile(f.sharepointFileName)] : [])),
+      );
+      return { success: true };
+    }),
+
+  // ----- Purchase order -----
+
+  // Sets, changes or clears the PO number. PVs carrying it join the
+  // procurement. Fixed once the PO is received.
+  setPurchaseOrder: permissionProcedure("procurement:purchase_order")
+    .input(setPurchaseOrderSchema)
+    .mutation(async ({ ctx, input }) => {
+      const p = await ctx.prisma.procurement.findUnique({
+        where: { id: input.id },
+        select: { id: true, poNum: true, poReceivedAt: true },
+      });
+      if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "Procurement not found" });
+      if (p.poReceivedAt) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "The purchase order has been received, so its number is fixed. Undo the receipt to change it.",
+        });
+      }
+      const po = tidyPoNum(input.poNum);
+      if (po === p.poNum) return { linkedPvs: 0 };
+      await assertPoFree(ctx.prisma, po, p.id);
       try {
         return await ctx.prisma.$transaction(async (tx) => {
-          await tx.procurement.update({
-            where: { id: input.id },
-            data: {
-              title: input.title,
-              notes: input.notes?.trim() || null,
-              isAsset: input.isAsset,
-              isStock: input.isStock,
-              poNum: po,
-            },
+          // Guarded: not received, and still the number read above.
+          const { count } = await tx.procurement.updateMany({
+            where: { id: p.id, poReceivedAt: null, poNum: p.poNum },
+            data: { poNum: po },
           });
-          // Only a new PO number brings in PVs; PVs saved later join on their own.
-          const linkedPvs = po !== p.poNum ? await linkPoPvs(tx, input.id, po) : 0;
-          return { id: input.id, linkedPvs };
+          if (count === 0) {
+            throw new TRPCError({ code: "CONFLICT", message: "The purchase order changed meanwhile. Reload and try again." });
+          }
+          const linkedPvs = await linkPoPvs(tx, p.id, po);
+          await tx.approvalEvent.create({
+            data: { kind: "PO_NUMBER_CHANGED", procurementId: p.id, actorId: ctx.session.user.id, comment: poChange(p.poNum, po) },
+          });
+          return { linkedPvs };
         });
       } catch (e) {
         throw poTaken(e, po);
       }
     }),
 
-  // The documents stay; their link is cleared (ON DELETE SET NULL).
-  delete: permissionProcedure("procurement:delete")
-    .input(procurementIdSchema)
+  // Marks the PO received with its receiving document number, receiving a
+  // stock purchase's lines into stock. This opens the payment request.
+  receive: permissionProcedure("procurement:receive")
+    .input(receivePurchaseOrderSchema)
     .mutation(async ({ ctx, input }) => {
-      await findOr404(ctx.prisma, input.id);
-      await ctx.prisma.procurement.delete({ where: { id: input.id } });
+      const p = await ctx.prisma.procurement.findUnique({
+        where: { id: input.id },
+        select: {
+          id: true,
+          title: true,
+          isStock: true,
+          poNum: true,
+          poReceivedAt: true,
+          gsrForm: { select: { gsrFormNum: true, items: { select: { id: true } } } },
+        },
+      });
+      if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "Procurement not found" });
+      if (p.poReceivedAt) throw new TRPCError({ code: "CONFLICT", message: "This purchase order has already been received." });
+      if (!p.poNum) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Set the PO number before receiving." });
+      // A day of slack, so "today" is accepted whatever the timezone.
+      if (input.date.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "The receipt date can't be in the future." });
+      }
+      const lines = input.lines ?? [];
+      if (p.isStock) {
+        if (!p.gsrForm) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Add the requisition (GSR form) first: its lines are received into stock." });
+        }
+        if (lines.length === 0) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Enter what was delivered for at least one line." });
+        }
+        const lineIds = new Set(p.gsrForm.items.map((i) => i.id));
+        if (lines.some((l) => !lineIds.has(l.gsrItemId))) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "The requisition has changed. Reload the page and try again." });
+        }
+      } else if (lines.length > 0) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `"${p.title}" isn't a purchase for stock, so nothing is received into stock.` });
+      }
+      const date = dayOnly(input.date);
+      const docNum = input.receivingDocNum;
+
+      try {
+        return await ctx.prisma.$transaction(async (tx) => {
+          // Guarded first: a second receive stops here, and the row stays
+          // locked so the files can't be removed while this commits.
+          const { count } = await tx.procurement.updateMany({
+            where: { id: p.id, poReceivedAt: null, poNum: { not: null } },
+            data: { poReceivedAt: date, poReceivingDocNum: docNum, paymentRequestClosedAt: null },
+          });
+          if (count === 0) {
+            throw new TRPCError({ code: "CONFLICT", message: "This purchase order has just been received." });
+          }
+          const files = await poFileCounts(tx, p.id);
+          if (files.po === 0 || files.invoice === 0) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: `Upload the ${files.po === 0 ? "PO" : ""}${files.po === 0 && files.invoice === 0 ? " and the " : ""}${files.invoice === 0 ? "invoice" : ""} before receiving.`,
+            });
+          }
+          const received = p.isStock
+            ? await receiveIntoStock(tx, { procurementId: p.id, lines, date, reference: docNum, actorId: ctx.session.user.id })
+            : 0;
+          await tx.approvalEvent.create({
+            data: { kind: "PO_RECEIVED", procurementId: p.id, actorId: ctx.session.user.id, comment: `Receiving document ${docNum}` },
+          });
+          return { received };
+        }, TX_OPTIONS);
+      } catch (e) {
+        // Another receipt created the same new stock item meanwhile.
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+          throw new TRPCError({ code: "CONFLICT", message: "A new stock item was just added under the same name. Try again." });
+        }
+        throw e;
+      }
+    }),
+
+  // Undoes a receipt (e.g. the wrong document number), taking any stock it
+  // received back out. Not once a PV has been raised for it.
+  undoReceive: permissionProcedure("procurement:receive")
+    .input(procurementReasonSchema)
+    .mutation(async ({ ctx, input }) => {
+      const p = await ctx.prisma.procurement.findUnique({
+        where: { id: input.id },
+        select: { id: true, poNum: true, poReceivedAt: true, poReceivingDocNum: true, pvs: { select: { pvNum: true }, take: 1 } },
+      });
+      if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "Procurement not found" });
+      if (!p.poReceivedAt) throw new TRPCError({ code: "BAD_REQUEST", message: "This purchase order hasn't been received." });
+      if (p.pvs.length > 0) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `PV ${p.pvs[0].pvNum} has been raised for this purchase order. Unlink or delete it before undoing the receipt.`,
+        });
+      }
+      await ctx.prisma.$transaction(async (tx) => {
+        const { count } = await tx.procurement.updateMany({
+          where: { id: p.id, poReceivedAt: { not: null }, pvs: { none: {} } },
+          data: { poReceivedAt: null, poReceivingDocNum: null, paymentRequestClosedAt: null },
+        });
+        if (count === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "The purchase order changed meanwhile. Reload and try again." });
+        }
+        await reverseProcurementReceipts(tx, {
+          procurementId: p.id,
+          reference: p.poReceivingDocNum ?? `PO ${p.poNum}`,
+          note: `Receipt undone: ${input.reason}`,
+          actorId: ctx.session.user.id,
+        });
+        await tx.approvalEvent.create({
+          data: { kind: "PO_RECEIPT_UNDONE", procurementId: p.id, actorId: ctx.session.user.id, comment: input.reason },
+        });
+      }, TX_OPTIONS);
+      return { success: true };
+    }),
+
+  // Budget staff close a payment request that won't get a PV (e.g. paid from
+  // petty cash). A PV joining later is still fine.
+  closePaymentRequest: permissionProcedure("pv:create")
+    .input(procurementReasonSchema)
+    .mutation(async ({ ctx, input }) => {
+      await ctx.prisma.$transaction(async (tx) => {
+        const { count } = await tx.procurement.updateMany({
+          where: { id: input.id, ...openPaymentRequestWhere },
+          data: { paymentRequestClosedAt: new Date() },
+        });
+        if (count === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "This payment request is no longer open." });
+        }
+        await tx.approvalEvent.create({
+          data: { kind: "PAYMENT_REQUEST_CLOSED", procurementId: input.id, actorId: ctx.session.user.id, comment: input.reason },
+        });
+      });
       return { success: true };
     }),
 

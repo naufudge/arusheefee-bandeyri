@@ -12,6 +12,8 @@ import {
   DatabaseZap,
   Hash,
   PenLine,
+  PackageCheck,
+  Ban,
 } from "lucide-react";
 import type { ApprovalEventKind } from "@prisma/client";
 
@@ -60,6 +62,10 @@ export const KIND_LABEL: Record<ApprovalEventKind, string> = {
   FIYES_CALLED_BACK: "Called back to draft",
   FIYES_APPROVED: "Approved",
   FIYES_REJECTED: "Rejected",
+  PO_NUMBER_CHANGED: "PO number changed",
+  PO_RECEIVED: "Received · payment requested",
+  PO_RECEIPT_UNDONE: "Receipt undone",
+  PAYMENT_REQUEST_CLOSED: "Payment request closed",
 };
 
 export const KIND_ICON: Record<
@@ -105,6 +111,10 @@ export const KIND_ICON: Record<
   FIYES_CALLED_BACK: Undo2,
   FIYES_APPROVED: ShieldCheck,
   FIYES_REJECTED: XCircle,
+  PO_NUMBER_CHANGED: Hash,
+  PO_RECEIVED: PackageCheck,
+  PO_RECEIPT_UNDONE: Undo2,
+  PAYMENT_REQUEST_CLOSED: Ban,
 };
 
 export const KIND_TONE: Record<
@@ -305,6 +315,26 @@ export const KIND_TONE: Record<
     bg: "bg-red-50 dark:bg-red-900/20",
     ring: "ring-red-200 dark:ring-red-800/60",
     icon: "text-red-600 dark:text-red-400",
+  },
+  PO_NUMBER_CHANGED: {
+    bg: "bg-muted",
+    ring: "ring-border",
+    icon: "text-muted-foreground",
+  },
+  PO_RECEIVED: {
+    bg: "bg-emerald-50 dark:bg-emerald-900/20",
+    ring: "ring-emerald-200 dark:ring-emerald-800/60",
+    icon: "text-emerald-600 dark:text-emerald-400",
+  },
+  PO_RECEIPT_UNDONE: {
+    bg: "bg-amber-50 dark:bg-amber-900/20",
+    ring: "ring-amber-200 dark:ring-amber-800/60",
+    icon: "text-amber-600 dark:text-amber-400",
+  },
+  PAYMENT_REQUEST_CLOSED: {
+    bg: "bg-muted",
+    ring: "ring-border",
+    icon: "text-muted-foreground",
   },
 };
 

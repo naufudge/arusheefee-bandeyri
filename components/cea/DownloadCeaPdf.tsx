@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { format } from "date-fns";
 import { Download, Loader2 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/lib/trpc";
 import { useToast } from "@/hooks/use-toast";
 import type { CeaPdfData } from "./CeaPdf";
@@ -29,6 +29,24 @@ export function toCeaPdfData(cea: CeaPdfPayload): CeaPdfData {
   };
 }
 
+/** The CEA's PDF. A procurement's PV bundles it too. */
+export async function buildCeaPdf(
+  queryClient: QueryClient,
+  trpc: ReturnType<typeof useTRPC>,
+  ceaNum: string,
+): Promise<Blob> {
+  // Always fresh: a draft's values follow its price evaluation.
+  const cea = await queryClient.fetchQuery({
+    ...trpc.cea.pdfPayload.queryOptions({ ceaNum }),
+    staleTime: 0,
+  });
+  const [{ renderPdfBlob }, { default: CeaPdf }] = await Promise.all([
+    import("@/lib/pdf-render"),
+    import("./CeaPdf"),
+  ]);
+  return renderPdfBlob(<CeaPdf data={toCeaPdfData(cea)} />);
+}
+
 interface Props {
   ceaNum: string;
   /** Labelled button (detail page) instead of an icon (register rows). */
@@ -45,16 +63,7 @@ export function DownloadCeaPdf({ ceaNum, withLabel }: Props) {
     if (busy) return;
     setBusy(true);
     try {
-      // Always fresh: a draft's values follow its price evaluation.
-      const cea = await queryClient.fetchQuery({
-        ...trpc.cea.pdfPayload.queryOptions({ ceaNum }),
-        staleTime: 0,
-      });
-      const [{ renderPdfBlob }, { default: CeaPdf }] = await Promise.all([
-        import("@/lib/pdf-render"),
-        import("./CeaPdf"),
-      ]);
-      const blob = await renderPdfBlob(<CeaPdf data={toCeaPdfData(cea)} />);
+      const blob = await buildCeaPdf(queryClient, trpc, ceaNum);
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

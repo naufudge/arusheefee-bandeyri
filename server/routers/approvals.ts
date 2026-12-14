@@ -1,8 +1,12 @@
 import { z } from "zod";
+import type { PrismaClient } from "@prisma/client";
 import { router, protectedProcedure } from "../trpc";
 import type { PCRole } from "../lib/approval";
+import { openPaymentRequestWhere } from "../lib/procurement";
 import { computeComparison } from "@/lib/price-eval";
 import { formNumRange } from "@/lib/asset-creation";
+import { hasPermission } from "@/lib/permissions";
+import { PO_FILE_TYPES } from "@/lib/procurement";
 
 // The "did the user act on this" history filter — explicitly excludes
 // preparer / edit events (SENT_FOR_VERIFICATION, CALLED_BACK,
@@ -30,6 +34,8 @@ const HISTORY_KINDS = [
   "PCRECON_REJECTED",
   "FIYES_APPROVED",
   "FIYES_REJECTED",
+  "PO_RECEIVED",
+  "PAYMENT_REQUEST_CLOSED",
 ] as const;
 
 // "Currently waiting on this user at the current stage" — strict reading
@@ -131,6 +137,51 @@ function derivePcRole(row: {
   return null;
 }
 
+/**
+ * Received POs waiting for a PV, oldest first: what Budget staff need to raise
+ * it (PO number, vendor, receipt, invoices). The caller checks pv:create.
+ */
+async function pendingPaymentRequests(db: PrismaClient) {
+  const rows = await db.procurement.findMany({
+    where: openPaymentRequestWhere,
+    select: {
+      id: true,
+      title: true,
+      poNum: true,
+      poReceivedAt: true,
+      poReceivingDocNum: true,
+      priceEvaluation: { select: { selectedVendor: true, vendors: { select: { name: true, position: true } } } },
+      approvalEvents: {
+        where: { kind: "PO_RECEIVED" },
+        select: { actor: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+      },
+    },
+    orderBy: { poReceivedAt: "asc" },
+  });
+  const invoices = await db.attachment.findMany({
+    where: { reference_type: PO_FILE_TYPES.invoice, reference_id: { in: rows.map((r) => r.id) } },
+    select: { id: true, reference_id: true, originalName: true, description: true },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((r) => {
+    const pe = r.priceEvaluation;
+    return {
+      id: r.id,
+      title: r.title,
+      poNum: r.poNum,
+      receivedAt: r.poReceivedAt,
+      receivingDocNum: r.poReceivingDocNum,
+      receivedBy: r.approvalEvents[0]?.actor.name ?? null,
+      vendor: pe?.vendors.find((v) => v.position === pe.selectedVendor)?.name ?? null,
+      invoices: invoices
+        .filter((i) => i.reference_id === r.id)
+        .map((i) => ({ id: i.id, name: i.originalName ?? i.description })),
+    };
+  });
+}
+
 export const approvalsRouter = router({
   // Tiny query for the sidebar badge. No record-level details — just a
   // sum across the pending sources.
@@ -144,6 +195,10 @@ export const approvalsRouter = router({
       ctx.prisma.gSRForm.count({ where: pendingGsrWhere(userId) }),
       ctx.prisma.pcReconciliation.count({ where: pendingPcReconWhere(userId) }),
       ctx.prisma.fiyesReturn.count({ where: pendingFiyesWhere(userId) }),
+      // Payment requests go to everyone who can raise a PV, not one assignee.
+      hasPermission(ctx.session, "pv:create")
+        ? ctx.prisma.procurement.count({ where: openPaymentRequestWhere })
+        : 0,
     ]);
     return counts.reduce((sum, n) => sum + n, 0);
   }),
@@ -326,7 +381,11 @@ export const approvalsRouter = router({
           new Date(b.pettyCash.date).getTime(),
       );
 
-    return { pvs, pcRoles, priceEvals, assetCreations, gsrForms, pcRecons, fiyesReturns };
+    const paymentRequests = hasPermission(ctx.session, "pv:create")
+      ? await pendingPaymentRequests(ctx.prisma)
+      : [];
+
+    return { pvs, pcRoles, priceEvals, assetCreations, gsrForms, pcRecons, fiyesReturns, paymentRequests };
   }),
 
   // Reverse-chronological list of approve/reject events authored by
@@ -385,6 +444,9 @@ export const approvalsRouter = router({
           },
           fiyesReturn: {
             select: { id: true, period: true, kind: true, year: true, month: true, status: true },
+          },
+          procurement: {
+            select: { id: true, title: true, poNum: true },
           },
         },
         orderBy: { createdAt: "desc" },

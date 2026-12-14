@@ -3,9 +3,12 @@
 import React, { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { useTRPC } from "@/lib/trpc";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { inferRouterOutputs } from "@trpc/server";
 import { useToast } from "@/hooks/use-toast";
 import type { PvValues } from "@/schemas/PvSchema";
+import type { AttachmentMeta, BundlePart } from "@/lib/pdf-bundle";
+import type { AppRouter } from "@/server/routers/_app";
 
 interface DownloadPdfProps {
   pvNum: string;
@@ -79,6 +82,45 @@ function transformToPv(pv: any): PvValues {
   };
 }
 
+type BundleDoc = NonNullable<
+  inferRouterOutputs<AppRouter>["pv"]["pdfPayload"]["bundle"]
+>["docs"][number];
+
+/** One procurement document as bundle parts, built as its own download builds it. */
+async function bundlePart(
+  queryClient: QueryClient,
+  trpc: ReturnType<typeof useTRPC>,
+  doc: BundleDoc,
+  errors: string[],
+  skipped: string[],
+): Promise<BundlePart[]> {
+  switch (doc.kind) {
+    case "files":
+      return [{ label: doc.label, attachments: doc.files }];
+    case "cea": {
+      const { buildCeaPdf } = await import("@/components/cea/DownloadCeaPdf");
+      return [{ label: doc.label, blob: await buildCeaPdf(queryClient, trpc, doc.num) }];
+    }
+    case "assetCreation": {
+      const { buildAssetCreationPdf } = await import("@/components/asset-creation/DownloadAssetCreationPdf");
+      const { blob } = await buildAssetCreationPdf(queryClient, trpc, doc.num);
+      return [{ label: doc.label, blob }];
+    }
+    case "priceEval": {
+      // With its quotations, as its own download has them.
+      const { buildPriceEvalPdf } = await import("@/components/price-evaluation/DownloadPriceEvalPdf");
+      const result = await buildPriceEvalPdf(queryClient, trpc, doc.num);
+      errors.push(...result.errors);
+      skipped.push(...result.skipped);
+      return [{ label: doc.label, blob: result.blob }];
+    }
+    case "gsr": {
+      const { buildGsrPdf } = await import("@/components/gsr/DownloadGsrPdf");
+      return [{ label: doc.label, blob: await buildGsrPdf(queryClient, trpc, doc.num) }];
+    }
+  }
+}
+
 const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -90,61 +132,74 @@ const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
     setBusy(true);
 
     try {
-      const data = await queryClient.fetchQuery(
-        trpc.pv.pdfPayload.queryOptions({ pvNum })
-      );
+      // Fresh: the bundle follows the procurement's documents.
+      const data = await queryClient.fetchQuery({
+        ...trpc.pv.pdfPayload.queryOptions({ pvNum }),
+        staleTime: 0,
+      });
       const pv = transformToPv(data);
 
-      const [{ renderPdfBlob }, { default: PrintViewPdf }] = await Promise.all([
-        import("@/lib/pdf-render"),
-        import("@/components/pv/PrintViewPdf"),
-      ]);
+      const [{ renderPdfBlob }, { default: PrintViewPdf }, bundler] =
+        await Promise.all([
+          import("@/lib/pdf-render"),
+          import("@/components/pv/PrintViewPdf"),
+          import("@/lib/pdf-bundle"),
+        ]);
 
       const blob = await renderPdfBlob(<PrintViewPdf pv={pv} />);
 
-      // Append the reference documents attached to this PV — PDFs
-      // page-for-page, images one page each. Errors are non-fatal: the
-      // base PV PDF still downloads, with a toast naming anything that
-      // couldn't be included.
-      let finalBlob = blob;
+      // The PV first, then its own attachments, then (for a procurement's
+      // PV) that purchase's documents, latest stage first and the GSR last.
+      // Anything that can't be added is named in a toast; the rest still
+      // downloads.
+      const parts: BundlePart[] = [{ label: `PV ${pvNum}`, blob }];
+      const errors: string[] = [];
+      const skipped: string[] = [];
       try {
         const listRes = await fetch(
           `/api/attachment?referenceType=pv&referenceId=${data.id}`,
         );
         if (listRes.ok) {
           const { attachments } = (await listRes.json()) as {
-            attachments: {
-              id: number;
-              mimeType: string | null;
-              originalName: string | null;
-            }[];
+            attachments: AttachmentMeta[];
           };
           if (attachments.length > 0) {
-            const { bundleAttachmentsIntoPdf } = await import(
-              "@/lib/pdf-bundle"
-            );
-            const result = await bundleAttachmentsIntoPdf(blob, attachments);
-            finalBlob = result.blob;
-
-            const notes: string[] = [];
-            if (result.errors.length > 0) {
-              notes.push(`Couldn't be added: ${result.errors.join(", ")}`);
-            }
-            if (result.skipped.length > 0) {
-              notes.push(
-                `Only PDFs and images can be bundled — left out: ${result.skipped.join(", ")}`,
-              );
-            }
-            if (notes.length > 0) {
-              toast({
-                title: "Some attachments weren't included",
-                description: notes.join(" · "),
-              });
-            }
+            parts.push({ label: "PV attachments", attachments });
           }
         }
       } catch {
-        // List fetch / merge failed — fall through with the bare PV PDF.
+        // Listing failed: carry on without the PV's attachments.
+      }
+      for (const doc of data.bundle?.docs ?? []) {
+        try {
+          parts.push(...(await bundlePart(queryClient, trpc, doc, errors, skipped)));
+        } catch {
+          errors.push(doc.label);
+        }
+      }
+
+      let finalBlob = blob;
+      if (parts.length > 1) {
+        try {
+          const result = await bundler.assemblePdf(parts);
+          finalBlob = result.blob;
+          errors.push(...result.errors);
+          skipped.push(...result.skipped);
+        } catch {
+          errors.push("the attached documents");
+        }
+      }
+
+      const notes = [bundler.bundleNotes({ errors, skipped })];
+      const withheld = data.bundle?.withheld ?? [];
+      if (withheld.length > 0) {
+        notes.push(`Your role can't open: ${withheld.join(", ")}`);
+      }
+      if (notes.some(Boolean)) {
+        toast({
+          title: "Some documents weren't included",
+          description: notes.filter(Boolean).join(" · "),
+        });
       }
 
       const url = URL.createObjectURL(finalBlob);

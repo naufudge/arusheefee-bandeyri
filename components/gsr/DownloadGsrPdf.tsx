@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { useTRPC } from "@/lib/trpc";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { RequisitionData } from "@/components/gsr/RequisitionFormPdf";
 
@@ -72,6 +72,25 @@ function transformToRequisition(g: any): RequisitionData {
   };
 }
 
+/** The GSR's PDF. A procurement's PV bundles it too. */
+export async function buildGsrPdf(
+  queryClient: QueryClient,
+  trpc: ReturnType<typeof useTRPC>,
+  gsrFormNum: string,
+): Promise<Blob> {
+  const data = await queryClient.fetchQuery(
+    trpc.gsr.pdfPayload.queryOptions({ gsrFormNum }),
+  );
+  const [{ renderPdfBlob }, { default: RequisitionFormPdf }] =
+    await Promise.all([
+      import("@/lib/pdf-render"),
+      import("@/components/gsr/RequisitionFormPdf"),
+    ]);
+  return renderPdfBlob(
+    <RequisitionFormPdf data={transformToRequisition(data)} />,
+  );
+}
+
 const DownloadGsrPdf: React.FC<DownloadGsrPdfProps> = ({
   gsrFormNum,
   withLabel,
@@ -85,19 +104,7 @@ const DownloadGsrPdf: React.FC<DownloadGsrPdfProps> = ({
     if (busy) return;
     setBusy(true);
     try {
-      const data = await queryClient.fetchQuery(
-        trpc.gsr.pdfPayload.queryOptions({ gsrFormNum }),
-      );
-
-      const [{ renderPdfBlob }, { default: RequisitionFormPdf }] =
-        await Promise.all([
-          import("@/lib/pdf-render"),
-          import("@/components/gsr/RequisitionFormPdf"),
-        ]);
-
-      const blob = await renderPdfBlob(
-        <RequisitionFormPdf data={transformToRequisition(data)} />,
-      );
+      const blob = await buildGsrPdf(queryClient, trpc, gsrFormNum);
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

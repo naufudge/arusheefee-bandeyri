@@ -78,6 +78,7 @@ export const navGroups: NavGroup[] = [
           PERMISSIONS.GSR_READ,
           PERMISSIONS.PCRECON_READ,
           PERMISSIONS.FIYES_READ,
+          PERMISSIONS.PV_CREATE,
         ],
         badge: "pending-approvals",
       },

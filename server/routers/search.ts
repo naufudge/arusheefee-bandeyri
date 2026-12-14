@@ -437,12 +437,23 @@ async function searchAsset({ db, q, take, limit }: Args) {
 }
 
 async function searchProcurement({ db, q, take, limit }: Args) {
-  // The PO number is its only document number.
+  // Its numbers are the PO's: the PO number and the receiving document's.
   const select = { id: true, title: true, notes: true, poNum: true, createdAt: true } as const;
   const [exact, rows] = await Promise.all([
-    db.procurement.findMany({ where: { poNum: exactly(q) }, select, take: 1 }),
     db.procurement.findMany({
-      where: { OR: [{ title: containsCi(q) }, { notes: containsCi(q) }, { poNum: containsCi(q) }] },
+      where: { OR: [{ poNum: exactly(q) }, { poReceivingDocNum: exactly(q) }] },
+      select,
+      take: 1,
+    }),
+    db.procurement.findMany({
+      where: {
+        OR: [
+          { title: containsCi(q) },
+          { notes: containsCi(q) },
+          { poNum: containsCi(q) },
+          { poReceivingDocNum: containsCi(q) },
+        ],
+      },
       select,
       orderBy: { createdAt: "desc" },
       take,

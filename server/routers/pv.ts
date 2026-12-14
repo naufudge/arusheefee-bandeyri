@@ -17,7 +17,7 @@ import {
   getSignatureDataUrl,
 } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
-import { assertProcurementSlot, procurementBackLink, pvProcurementId, tidyPoNum } from "../lib/procurement";
+import { assertProcurementSlot, procurementBackLink, pvBundleDocs, pvProcurementId, tidyPoNum } from "../lib/procurement";
 import { toMvr } from "@/utils/currency";
 
 // GL lines as stored: the form sends each line's GL code; the line keeps the
@@ -850,6 +850,11 @@ export const pvRouter = router({
             : Promise.resolve(null),
         ]);
 
+      // A procurement's PV prints with that purchase's documents after it.
+      const bundle = pv.procurementId
+        ? await pvBundleDocs(ctx.prisma, ctx.session, pv.procurementId)
+        : null;
+
       return {
         ...pv,
         signatures: {
@@ -859,6 +864,7 @@ export const pvRouter = router({
           authorisedByTwo,
           postedBy,
         },
+        bundle,
       };
     }),
 });
