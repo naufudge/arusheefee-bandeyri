@@ -1,11 +1,28 @@
 import NextAuth from "next-auth";
+import type { JWT } from "next-auth/jwt";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { fetchUserProfile } from "@/lib/graph";
 import { graphTokenNeedsRefresh, refreshGraphToken } from "@/lib/graph-token";
+import { PERMISSIONS } from "@/lib/permissions";
 import { resolveStaff } from "@/lib/staff-resolve";
 import { prisma } from "@/lib/prisma";
 
 const TENANT_ID = process.env.AUTH_MICROSOFT_TENANT_ID!;
+
+// The session lives in a cookie sent with every request; past ~16 KB of
+// headers the server answers 431 and the user can't use the site. So the
+// unused profile photo goes, and the Graph tokens (several KB) stay only
+// with those who can run tenant sync, their one use. Also slims cookies
+// issued before this.
+function slimToken(token: JWT): JWT {
+  delete token.picture;
+  if (!token.permissions?.includes(PERMISSIONS.STAFF_SYNC)) {
+    delete token.accessToken;
+    delete token.accessTokenExpiresAt;
+    delete token.refreshToken;
+  }
+  return token;
+}
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -27,6 +44,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             "openid profile email User.Read User.Read.All offline_access",
         },
       },
+      // The default also downloads the profile photo into the session
+      // cookie; nothing shows it (see slimToken).
+      profile: (profile) => ({
+        id: profile.sub,
+        name: profile.name,
+        email: profile.email,
+        image: null,
+      }),
     }),
   ],
   session: { strategy: "jwt" },
@@ -60,6 +85,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         // Persist Microsoft Graph access token onto the JWT so subsequent
         // server actions (e.g. tenant sync) can call Graph on the user's
         // behalf. It lasts about an hour; the refresh token renews it.
+        // slimToken drops both for users who can't run tenant sync.
         if (account?.access_token) {
           token.accessToken = account.access_token;
         }
@@ -102,11 +128,12 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           new Set((withRoles?.roles ?? []).flatMap((r) => r.permissions)),
         );
         token.permissions = permissions;
-        return token;
+        return slimToken(token);
       }
       // Later requests: renew the Graph token shortly before it expires.
-      if (graphTokenNeedsRefresh(token)) return refreshGraphToken(token);
-      return token;
+      const slim = slimToken(token);
+      if (graphTokenNeedsRefresh(slim)) return refreshGraphToken(slim);
+      return slim;
     },
 
     async session({ session, token }) {
