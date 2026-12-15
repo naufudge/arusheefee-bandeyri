@@ -108,6 +108,13 @@ export const getPvByNumSchema = z.object({
   pvNum: z.string().min(1),
 });
 
+// What a new PV takes from a received PO's procurement: by its PO number
+// (from a payment request) or its id (from the procurement page).
+export const pvProcurementPrefillSchema = z.union([
+  z.object({ poNum: z.string().trim().min(1).max(50) }),
+  z.object({ procurementId: z.string().min(1).max(50) }),
+]);
+
 // Delete PV
 export const deletePvSchema = z.object({
   pvNum: z.string().min(1),

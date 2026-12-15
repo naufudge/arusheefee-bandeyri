@@ -7,6 +7,7 @@ import { ChevronLeft } from "lucide-react";
 import PvForm from "@/components/pv/PvForm";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { ProcurementContextBanner } from "@/components/procurement/ProcurementChip";
+import { ProcurementPrefillNote } from "@/components/pv/ProcurementPrefillNote";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 
@@ -17,7 +18,8 @@ const CreatePV = ({
 }) => {
   // Opened from a procurement's "Create …" button, or from a payment
   // request (its PO number and vendor).
-  const { procurementId, po, vendor } = use(searchParams);
+  const { procurementId, po: rawPo, vendor } = use(searchParams);
+  const po = rawPo?.trim() || undefined;
   const router = useRouter();
   const hasAccess = useHasPermission(PERMISSIONS.PV_CREATE);
 
@@ -66,6 +68,10 @@ const CreatePV = ({
             For <span className="font-mono font-medium">PO {po}</span>: the PV joins that purchase&apos;s
             procurement when saved, and its payment request clears.
           </div>
+        )}
+        {/* Once the PO is received, its procurement's forms fill the PV. */}
+        {(procurementId || po) && (
+          <ProcurementPrefillNote by={procurementId ? { procurementId } : { poNum: po! }} />
         )}
         <PvForm procurementId={procurementId} prefill={po ? { poNum: po, vendor } : undefined} />
       </div>

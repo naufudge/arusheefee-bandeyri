@@ -3,6 +3,9 @@ import type { Session } from "next-auth";
 import { TRPCError } from "@trpc/server";
 import { isAssetOnlyStage, PO_FILE_TYPES, type ProcurementDocType } from "@/lib/procurement";
 import { hasPermission, type Permission } from "@/lib/permissions";
+import { computeComparison, ratesByPosition } from "@/lib/price-eval";
+import { peSource, resolveCea } from "@/lib/cea";
+import { formNumRange } from "@/lib/asset-creation";
 import { checkAttachmentAccess } from "./attachment-policy";
 
 type Db = Pick<PrismaClient, "procurement" | "gSRForm" | "priceEvaluation">;
@@ -219,6 +222,178 @@ export async function pvBundleDocs(
     add("gsr:read", "GSR", { kind: "gsr", label: `GSR ${num}`, num });
   }
   return { docs, withheld };
+}
+
+/** What a new PV takes from its procurement's forms (see pvPrefillFrom). */
+export type PvPrefill = {
+  poNum: string;
+  title: string;
+  vendor: string | null;
+  notes: string;
+  /** The chosen vendor's quote currency when it isn't MVR; else null (stays MVR). */
+  currency: string | null;
+  businessArea: number | null;
+  glCode: number | null;
+  /** Expected total in the PV's currency. */
+  total: number | null;
+  /** One per invoice uploaded in the PO stage (at least one line). */
+  invoices: { invoiceNumber: string | null; comments: string }[];
+  /** The forms the values came from, e.g. "price evaluation 2026-901". */
+  sources: string[];
+};
+
+const MAX_COMMENTS = 300;
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const clip = (s: string) => (s.length > MAX_COMMENTS ? `${s.slice(0, MAX_COMMENTS - 1)}…` : s);
+
+/**
+ * The values a new PV can take from a procurement's earlier forms: price
+ * evaluation first, then the CEA, then asset creation. Null unless the PO
+ * has been received (the payment request stage).
+ */
+export async function pvPrefillFrom(
+  db: Pick<PrismaClient, "procurement" | "attachment">,
+  by: { poNum: string } | { procurementId: string },
+): Promise<PvPrefill | null> {
+  let where: Prisma.ProcurementWhereUniqueInput;
+  if ("procurementId" in by) {
+    where = { id: by.procurementId };
+  } else {
+    const po = tidyPoNum(by.poNum);
+    if (!po) return null;
+    where = { poNum: po };
+  }
+  const p = await db.procurement.findUnique({
+    where,
+    select: {
+      id: true,
+      title: true,
+      poNum: true,
+      poReceivedAt: true,
+      priceEvaluation: {
+        select: {
+          evalNum: true,
+          section: true,
+          budgetBalance: true,
+          gstRate: true,
+          selectedVendor: true,
+          glAccountId: true,
+          glAccount: { select: { code: true, longTextEn: true } },
+          vendors: {
+            select: { id: true, position: true, name: true, currency: true, exchangeRate: true, chargesGst: true, discountPercent: true },
+            orderBy: { position: "asc" },
+          },
+          items: { select: { name: true, qty: true, quotes: { select: { vendorId: true, rate: true } } }, orderBy: { position: "asc" } },
+        },
+      },
+      capitalExpenditure: {
+        select: {
+          ceaNum: true,
+          status: true,
+          businessArea: true,
+          section: true,
+          glAccountId: true,
+          budgetBalance: true,
+          glAccount: { select: { code: true, longTextEn: true } },
+          items: true,
+        },
+      },
+      assetCreations: {
+        select: {
+          businessArea: true,
+          vendor: true,
+          description1: true,
+          originalValue: true,
+          glAccount: { select: { code: true } },
+          forms: { select: { formNum: true }, orderBy: { position: "asc" } },
+        },
+        orderBy: { createdAt: "asc" },
+      },
+      gsrForm: { select: { gsrFormNum: true, items: { select: { particulars: true, requestedQty: true }, orderBy: { id: "asc" } } } },
+    },
+  });
+  if (!p?.poNum || !p.poReceivedAt) return null;
+
+  const sources = new Set<string>();
+  const pe = p.priceEvaluation;
+  const cea = p.capitalExpenditure;
+  const sets = p.assetCreations;
+  const firstSet = sets[0];
+  const setLabel = firstSet ? `asset creation form ${formNumRange(firstSet.forms.map((f) => f.formNum))}` : "";
+
+  // Price evaluation: the chosen vendor, and its total in its own currency.
+  const chosen = pe && pe.selectedVendor != null ? pe.vendors.find((v) => v.position === pe.selectedVendor) : undefined;
+  let peTotal: number | null = null;
+  let peQuoted: boolean[] = [];
+  if (pe && chosen) {
+    const items = pe.items.map((it) => ({ qty: it.qty, rates: ratesByPosition(pe.vendors, it.quotes) }));
+    const native = pe.vendors.map((v) => ({ ...v, exchangeRate: 1 }));
+    const totals = computeComparison(items, native, pe.gstRate).vendors[chosen.position];
+    if (totals?.quotedAny) peTotal = totals.total;
+    peQuoted = totals?.lines.map((l) => l !== null) ?? [];
+  }
+  const resolved = cea ? resolveCea(cea, pe ? peSource(pe) : null) : null;
+  const setsTotal = sets.reduce<number | null>(
+    (sum, s) => (s.originalValue != null ? (sum ?? 0) + s.originalValue * s.forms.length : sum),
+    null,
+  );
+
+  const pick = <T,>(...options: [T | null | undefined, string][]): T | null => {
+    for (const [value, source] of options) {
+      if (value != null && value !== "") {
+        if (source) sources.add(source);
+        return value;
+      }
+    }
+    return null;
+  };
+  const peLabel = pe ? `price evaluation ${pe.evalNum}` : "";
+  const ceaLabel = cea ? `CEA ${cea.ceaNum}` : "";
+
+  const vendor = pick([chosen?.name, peLabel], [sets.find((s) => s.vendor?.trim())?.vendor?.trim(), setLabel]);
+  // A foreign total only comes with its own currency, from the evaluation.
+  const currency = chosen && chosen.currency.toUpperCase() !== "MVR" ? chosen.currency : null;
+  const total = pick(
+    [peTotal, peLabel],
+    [currency ? null : resolved?.total, ceaLabel],
+    [currency ? null : setsTotal != null ? round2(setsTotal) : null, setLabel],
+  );
+  const glCode = pick([pe?.glAccount.code, peLabel], [resolved?.glAccount?.code, ceaLabel], [firstSet?.glAccount.code, setLabel]);
+  const area = (s: string | undefined) => (s && /^\d+$/.test(s.trim()) ? Number(s.trim()) : null);
+  const businessArea = pick([area(cea?.businessArea), ceaLabel], [area(firstSet?.businessArea), setLabel]);
+  const qty = (n: number) => (Number.isInteger(n) ? String(n) : String(round2(n)));
+  const comments =
+    pick(
+      [pe?.items.filter((_, i) => !chosen || peQuoted[i]).map((it) => `${it.name} × ${qty(it.qty)}`).join(", "), peLabel],
+      [p.gsrForm?.items.map((it) => `${it.particulars} × ${it.requestedQty}`).join(", "), p.gsrForm ? `GSR ${p.gsrForm.gsrFormNum}` : ""],
+      [firstSet?.description1, setLabel],
+    ) ?? p.title;
+
+  // Each invoice from the PO stage. Its number is what was typed at upload;
+  // without one the description is just the file name.
+  const files = await db.attachment.findMany({
+    where: { reference_id: p.id, reference_type: PO_FILE_TYPES.invoice },
+    select: { description: true, originalName: true },
+    orderBy: { id: "asc" },
+  });
+  const invoices = (files.length ? files : [null]).map((f) => {
+    const typed = f?.description.trim();
+    return { invoiceNumber: typed && typed !== f?.originalName ? typed : null, comments: clip(comments) };
+  });
+  if (files.length) sources.add("the PO's invoices");
+
+  return {
+    poNum: p.poNum,
+    title: p.title,
+    vendor,
+    notes: p.title,
+    currency,
+    businessArea,
+    glCode,
+    total,
+    invoices,
+    sources: [...sources],
+  };
 }
 
 /** Shown on a document's own page, linking back to its procurement. */

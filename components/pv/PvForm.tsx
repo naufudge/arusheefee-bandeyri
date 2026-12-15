@@ -261,6 +261,57 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
     if (prefillVendor && !getValue("vendor")) setValue("vendor", prefillVendor);
   }, [pv, prefillPo, prefillVendor, getValue, setValue]);
 
+  // Once the PO is received, the procurement's forms supply the rest
+  // (vendor, purpose, currency, GL, total, invoice lines). Applied once and
+  // only into empty or default fields, so nothing typed is overwritten.
+  const prefillBy = pv
+    ? null
+    : procurementId
+      ? { procurementId }
+      : prefillPo
+        ? { poNum: prefillPo }
+        : null;
+  const { data: fromForms } = useQuery({
+    ...trpc.pv.procurementPrefill.queryOptions(prefillBy ?? { poNum: "-" }),
+    enabled: prefillBy !== null,
+  });
+  const appliedFromFormsRef = useRef(false);
+  useEffect(() => {
+    if (pv || !fromForms || appliedFromFormsRef.current) return;
+    appliedFromFormsRef.current = true;
+    if (!getValue("poNum")) setValue("poNum", fromForms.poNum);
+    if (fromForms.vendor && !getValue("vendor")) setValue("vendor", fromForms.vendor);
+    if (!getValue("notes")) setValue("notes", fromForms.notes);
+    if (fromForms.businessArea && Number(getValue("businessArea")) === 1506) {
+      setValue("businessArea", fromForms.businessArea);
+    }
+    // The exchange-rate effect then fills the MMA rate for it.
+    if (fromForms.currency && getValue("currency") === "MVR") setValue("currency", fromForms.currency);
+
+    const lines = getValue("invoiceDetails");
+    const blank =
+      lines.length === 1 &&
+      !lines[0].comments &&
+      !lines[0].invoiceNumber &&
+      !Number(lines[0].invoiceTotal) &&
+      lines[0].glDetails.every((g) => !Number(g.code) && !Number(g.amount));
+    if (!blank) return;
+    // One invoice takes the whole total; with several, how it splits is
+    // unknown, so their amounts are left for the user.
+    const amount = fromForms.invoices.length === 1 ? (fromForms.total ?? 0) : 0;
+    setValue(
+      "invoiceDetails",
+      fromForms.invoices.map((inv) => ({
+        comments: inv.comments,
+        documentNumber: "",
+        invoiceNumber: inv.invoiceNumber ?? "",
+        invoiceDate: new Date(),
+        invoiceTotal: amount,
+        glDetails: [{ code: fromForms.glCode ?? 0, fund: "C-GOM", amount }],
+      })),
+    );
+  }, [pv, fromForms, getValue, setValue]);
+
   const watchedDate = form.watch("date");
   const watchedCurrency = form.watch("currency");
 

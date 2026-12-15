@@ -9,6 +9,7 @@ import {
   pvWorkflowActionSchema,
   rejectPvSchema,
   setPvSignatorySchema,
+  pvProcurementPrefillSchema,
   type PvSignatoryRole,
   type GLDetailInput,
 } from "../schemas/pv.schema";
@@ -17,7 +18,7 @@ import {
   getSignatureDataUrl,
 } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
-import { assertProcurementSlot, procurementBackLink, pvBundleDocs, pvProcurementId, tidyPoNum } from "../lib/procurement";
+import { assertProcurementSlot, procurementBackLink, pvBundleDocs, pvPrefillFrom, pvProcurementId, tidyPoNum } from "../lib/procurement";
 import { toMvr } from "@/utils/currency";
 
 // GL lines as stored: the form sends each line's GL code; the line keeps the
@@ -808,6 +809,13 @@ export const pvRouter = router({
         });
       });
     }),
+
+  // What a new PV takes from a received PO's procurement forms (vendor, GL,
+  // total, invoice lines…). Null before the PO is received: the same point
+  // Budget staff can open its invoices.
+  procurementPrefill: permissionProcedure("pv:create")
+    .input(pvProcurementPrefillSchema)
+    .query(({ ctx, input }) => pvPrefillFrom(ctx.prisma, input)),
 
   // PDF payload — same as getByNum plus a base64 signature map for each
   // signatory whose stage has been approved. Pre-fetching server-side
