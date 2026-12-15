@@ -242,9 +242,7 @@ export type PvPrefill = {
   sources: string[];
 };
 
-const MAX_COMMENTS = 300;
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-const clip = (s: string) => (s.length > MAX_COMMENTS ? `${s.slice(0, MAX_COMMENTS - 1)}…` : s);
 
 /**
  * The values a new PV can take from a procurement's earlier forms: price
@@ -302,14 +300,12 @@ export async function pvPrefillFrom(
         select: {
           businessArea: true,
           vendor: true,
-          description1: true,
           originalValue: true,
           glAccount: { select: { code: true } },
           forms: { select: { formNum: true }, orderBy: { position: "asc" } },
         },
         orderBy: { createdAt: "asc" },
       },
-      gsrForm: { select: { gsrFormNum: true, items: { select: { particulars: true, requestedQty: true }, orderBy: { id: "asc" } } } },
     },
   });
   if (!p?.poNum || !p.poReceivedAt) return null;
@@ -324,13 +320,11 @@ export async function pvPrefillFrom(
   // Price evaluation: the chosen vendor, and its total in its own currency.
   const chosen = pe && pe.selectedVendor != null ? pe.vendors.find((v) => v.position === pe.selectedVendor) : undefined;
   let peTotal: number | null = null;
-  let peQuoted: boolean[] = [];
   if (pe && chosen) {
     const items = pe.items.map((it) => ({ qty: it.qty, rates: ratesByPosition(pe.vendors, it.quotes) }));
     const native = pe.vendors.map((v) => ({ ...v, exchangeRate: 1 }));
     const totals = computeComparison(items, native, pe.gstRate).vendors[chosen.position];
     if (totals?.quotedAny) peTotal = totals.total;
-    peQuoted = totals?.lines.map((l) => l !== null) ?? [];
   }
   const resolved = cea ? resolveCea(cea, pe ? peSource(pe) : null) : null;
   const setsTotal = sets.reduce<number | null>(
@@ -361,13 +355,6 @@ export async function pvPrefillFrom(
   const glCode = pick([pe?.glAccount.code, peLabel], [resolved?.glAccount?.code, ceaLabel], [firstSet?.glAccount.code, setLabel]);
   const area = (s: string | undefined) => (s && /^\d+$/.test(s.trim()) ? Number(s.trim()) : null);
   const businessArea = pick([area(cea?.businessArea), ceaLabel], [area(firstSet?.businessArea), setLabel]);
-  const qty = (n: number) => (Number.isInteger(n) ? String(n) : String(round2(n)));
-  const comments =
-    pick(
-      [pe?.items.filter((_, i) => !chosen || peQuoted[i]).map((it) => `${it.name} × ${qty(it.qty)}`).join(", "), peLabel],
-      [p.gsrForm?.items.map((it) => `${it.particulars} × ${it.requestedQty}`).join(", "), p.gsrForm ? `GSR ${p.gsrForm.gsrFormNum}` : ""],
-      [firstSet?.description1, setLabel],
-    ) ?? p.title;
 
   // Each invoice from the PO stage. Its number is what was typed at upload;
   // without one the description is just the file name.
@@ -378,7 +365,8 @@ export async function pvPrefillFrom(
   });
   const invoices = (files.length ? files : [null]).map((f) => {
     const typed = f?.description.trim();
-    return { invoiceNumber: typed && typed !== f?.originalName ? typed : null, comments: clip(comments) };
+    // Comments match the notes: the procurement's title.
+    return { invoiceNumber: typed && typed !== f?.originalName ? typed : null, comments: p.title };
   });
   if (files.length) sources.add("the PO's invoices");
 
