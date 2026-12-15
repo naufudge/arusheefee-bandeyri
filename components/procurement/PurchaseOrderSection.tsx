@@ -82,6 +82,7 @@ export function PurchaseOrderSection({
                 procurementId={p.id}
                 poNum={p.poNum}
                 isStock={p.isStock}
+                isAsset={p.isAsset}
                 lines={lines}
                 receipts={p.stockReceipts}
                 trigger={
@@ -98,7 +99,8 @@ export function PurchaseOrderSection({
               </button>
             )
           )}
-          {canReceive && received && p.pvs.length === 0 && (
+          {/* Not once a PV exists or register entries were made from it (the server refuses too). */}
+          {canReceive && received && p.pvs.length === 0 && !p.assets.some((a) => a.assetCreationFormId) && (
             <UndoReceiptDialog
               procurementId={p.id}
               isStock={p.isStock}

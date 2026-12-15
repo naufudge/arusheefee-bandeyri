@@ -18,16 +18,14 @@ import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getAssetCoding } from "../lib/settings";
 import { assertProcurementSlot, procurementBackLink } from "../lib/procurement";
-import { nextAssetItem } from "../lib/assetNumbers";
+import { addRegisterEntries, lockPoReceived, registerPrefix, REGISTER_CATEGORY_INCOMPLETE } from "../lib/asset-register";
 import {
   STAGE_ROLE,
   isPendingStatus,
   nextFormNums,
-  perPiecePrice,
   type AcRole,
 } from "@/lib/asset-creation";
 import { assetClassByCode, lvaProblem } from "@/lib/asset-classes";
-import { buildPrefix } from "@/lib/assetNumber";
 
 const staffSelect = {
   select: { id: true, name: true, designation: true, idCardNo: true },
@@ -46,7 +44,8 @@ const baseInclude = {
       assets: { select: { id: true, assetNum: true }, orderBy: { assetNum: "asc" } },
     },
   },
-  procurement: procurementBackLink,
+  // With the receipt: a Create set's register entries wait for it.
+  procurement: { select: { ...procurementBackLink.select, poReceivedAt: true } },
 } as const;
 
 const fullInclude = {
@@ -321,23 +320,24 @@ export const assetCreationRouter = router({
       const lva = lvaProblem(input.assetClass, ac.originalValue);
       if (lva) throw new TRPCError({ code: "BAD_REQUEST", message: lva });
 
-      const register = ac.requestType === "CREATE" ? registerPrefix(ac) : null;
-      if (ac.requestType === "CREATE" && !register) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "The asset register category is incomplete, so the register entries can't be numbered. Ask the requester to fix it.",
-        });
+      // Checked now so the entries can be numbered whenever they're added.
+      const isCreate = ac.requestType === "CREATE";
+      if (isCreate && !registerPrefix(ac)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: REGISTER_CATEGORY_INCOMPLETE });
       }
 
       const actorId = ctx.session.user.id;
-      const entries = register ? forms.length * ac.quantity : 0;
       const nums = forms.map((f) => sapNums.get(f.id)!);
-      const comment =
-        `SAP asset no. ${nums.length === 1 ? nums[0] : `${nums[0]} … ${nums[nums.length - 1]}`}` +
-        (entries > 0 ? ` · ${entries} register ${entries === 1 ? "entry" : "entries"} added` : "");
 
-      await ctx.prisma.$transaction(async (tx) => {
+      const register = await ctx.prisma.$transaction(async (tx) => {
+        // Guarded, so a double submit can't register twice.
+        const signed = await tx.assetCreation.updateMany({
+          where: { id: ac.id, status: "PENDING_SAP_UPDATE" },
+          data: { status: "COMPLETED", sapUpdatedAt: new Date(), assetClass: input.assetClass },
+        });
+        if (signed.count === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "This set has already been signed. Reload to see it." });
+        }
         for (const f of forms) {
           await tx.assetCreationForm.update({
             where: { id: f.id },
@@ -345,45 +345,36 @@ export const assetCreationRouter = router({
           });
         }
 
-        if (register) {
-          let item = await nextAssetItem(tx, register.item);
-          const price = perPiecePrice(ac.originalValue, ac.quantity);
-          await tx.asset.createMany({
-            data: forms.flatMap((f) =>
-              Array.from({ length: ac.quantity }, () => ({
-                assetNum: `${register.prefix}${item++}`,
-                SAPassetNum: sapNums.get(f.id)!,
-                assetName: ac.description1,
-                classification: input.assetClass,
-                presentLocation: ac.location,
-                date: ac.acquisitionDate,
-                datePrecision: ac.acquisitionPrecision,
-                price,
-                condition: "Good",
-                category: ac.registerCategory!,
-                subcategory: ac.registerSubcategory,
-                assetType: ac.registerAssetType,
-                procurementId: ac.procurementId,
-                assetCreationFormId: f.id,
-              })),
-            ),
-          });
+        // Register entries only once the procurement's PO is received. The
+        // row lock orders this against a receipt happening at the same time.
+        let state: "added" | "awaiting_po" | "manual" | null = null;
+        let entries = 0;
+        if (isCreate && !ac.procurementId) state = "manual";
+        if (isCreate && ac.procurementId) {
+          if (await lockPoReceived(tx, ac.procurementId)) {
+            entries = await addRegisterEntries(
+              tx,
+              ac,
+              forms.map((f) => ({ id: f.id, sapAssetNum: sapNums.get(f.id)! })),
+              input.assetClass,
+            );
+            state = "added";
+          } else {
+            state = "awaiting_po";
+          }
         }
 
+        const comment =
+          `SAP asset no. ${nums.length === 1 ? nums[0] : `${nums[0]} … ${nums[nums.length - 1]}`}` +
+          (state === "added" ? ` · ${entries} register ${entries === 1 ? "entry" : "entries"} added` : "") +
+          (state === "awaiting_po" ? " · register entries are added when the PO is received" : "");
         await tx.approvalEvent.create({
           data: { kind: "AC_SAP_UPDATED", assetCreationId: ac.id, actorId, comment },
         });
-        await tx.assetCreation.update({
-          where: { id: ac.id },
-          data: {
-            status: "COMPLETED",
-            sapUpdatedAt: new Date(),
-            assetClass: input.assetClass,
-          },
-        });
+        return { state, entries };
       }, TX_OPTIONS);
 
-      return { status: "COMPLETED" as const, registered: entries };
+      return { status: "COMPLETED" as const, registered: register.entries, register: register.state };
     }),
 
   // The current stage's assignee sends it back to DRAFT with a comment.
@@ -491,33 +482,6 @@ async function glAccountForClass(db: Db, classCode: string) {
   const assetClass = assetClassByCode(classCode)!;
   const ids = await resolveGlAccountIds(db, [assetClass.glCode]);
   return ids.get(assetClass.glCode)!;
-}
-
-/**
- * The asset-number prefix the set's register entries are numbered under, or
- * null when its register category doesn't resolve to one. The year is the
- * acquisition year, else this year.
- */
-function registerPrefix(ac: AssetCreationRow) {
-  const year = (ac.acquisitionDate ?? new Date()).getUTCFullYear();
-  const built = buildPrefix({
-    year: String(year),
-    category: ac.registerCategory ?? "",
-    subcategory: ac.registerSubcategory ?? "",
-    assetType: ac.registerAssetType ?? "",
-  });
-  if (!built.prefix || !built.yy) return null;
-  return {
-    prefix: built.prefix,
-    item: {
-      yy: built.yy,
-      mainNum: built.path.mainNum!,
-      subNum: built.path.subNum!,
-      typeNum: built.path.typeNum,
-      variantNum: built.path.variantNum ?? null,
-      noType: built.leafSubcategory,
-    },
-  };
 }
 
 // The set must be at `status`, and the caller must be that stage's assigned

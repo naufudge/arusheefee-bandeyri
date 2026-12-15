@@ -20,6 +20,7 @@ import {
   tidyPoNum,
 } from "../lib/procurement";
 import { receiveIntoStock, reverseProcurementReceipts } from "../lib/stock";
+import { lockPoReceived, registerReceivedSets } from "../lib/asset-register";
 import {
   PO_FILE_TYPES,
   paymentRequestState,
@@ -113,7 +114,7 @@ const docsInclude = {
     orderBy: { date: "asc" },
   },
   assets: {
-    select: { id: true, assetNum: true, assetName: true, presentLocation: true, price: true },
+    select: { id: true, assetNum: true, assetName: true, presentLocation: true, price: true, assetCreationFormId: true },
     orderBy: { assetNum: "asc" },
   },
   assetCreations: {
@@ -668,22 +669,28 @@ export const procurementRouter = router({
           const received = p.isStock
             ? await receiveIntoStock(tx, { procurementId: p.id, lines, date, reference: docNum, actorId: ctx.session.user.id })
             : 0;
+          // Completed asset creation forms get their register entries now.
+          const registered = await registerReceivedSets(tx, p.id);
+          const comment =
+            `Receiving document ${docNum}` +
+            (registered > 0 ? ` · ${registered} asset register ${registered === 1 ? "entry" : "entries"} added` : "");
           await tx.approvalEvent.create({
-            data: { kind: "PO_RECEIVED", procurementId: p.id, actorId: ctx.session.user.id, comment: `Receiving document ${docNum}` },
+            data: { kind: "PO_RECEIVED", procurementId: p.id, actorId: ctx.session.user.id, comment },
           });
-          return { received };
+          return { received, registered };
         }, TX_OPTIONS);
       } catch (e) {
-        // Another receipt created the same new stock item meanwhile.
+        // A stock item or asset number was taken meanwhile.
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-          throw new TRPCError({ code: "CONFLICT", message: "A new stock item was just added under the same name. Try again." });
+          throw new TRPCError({ code: "CONFLICT", message: "A stock item or asset register entry was just added at the same moment. Try again." });
         }
         throw e;
       }
     }),
 
   // Undoes a receipt (e.g. the wrong document number), taking any stock it
-  // received back out. Not once a PV has been raised for it.
+  // received back out. Not once a PV has been raised for it, nor while asset
+  // register entries made from its asset creation forms exist.
   undoReceive: permissionProcedure("procurement:receive")
     .input(procurementReasonSchema)
     .mutation(async ({ ctx, input }) => {
@@ -706,6 +713,13 @@ export const procurementRouter = router({
         });
         if (count === 0) {
           throw new TRPCError({ code: "CONFLICT", message: "The purchase order changed meanwhile. Reload and try again." });
+        }
+        const registered = await tx.asset.count({ where: { procurementId: p.id, assetCreationFormId: { not: null } } });
+        if (registered > 0) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `${registered} asset register ${registered === 1 ? "entry was" : "entries were"} added from this purchase's asset creation forms. Delete ${registered === 1 ? "it" : "them"} from the asset register before undoing the receipt.`,
+          });
         }
         await reverseProcurementReceipts(tx, {
           procurementId: p.id,
@@ -834,6 +848,14 @@ export const procurementRouter = router({
       if (input.type === "pv") {
         const pv = await ctx.prisma.pV.findUnique({ where: { id: input.docId }, select: { poNum: true } });
         await pvProcurementId(ctx.prisma, pv?.poNum, input.procurementId);
+      }
+      if (input.type === "assetCreation") {
+        // A completed set joining a received purchase is registered now.
+        const registered = await ctx.prisma.$transaction(async (tx) => {
+          await tx.assetCreation.update({ where: { id: input.docId }, data: { procurementId: input.procurementId } });
+          return (await lockPoReceived(tx, input.procurementId)) ? registerReceivedSets(tx, input.procurementId) : 0;
+        }, TX_OPTIONS);
+        return { success: true, registered };
       }
       await setLink(ctx.prisma, input.type, input.docId, input.procurementId);
       return { success: true };

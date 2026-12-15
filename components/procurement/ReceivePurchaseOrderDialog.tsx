@@ -31,6 +31,7 @@ export function ReceivePurchaseOrderDialog({
   procurementId,
   poNum,
   isStock,
+  isAsset,
   lines,
   receipts,
   trigger,
@@ -38,6 +39,7 @@ export function ReceivePurchaseOrderDialog({
   procurementId: string;
   poNum: string;
   isStock: boolean;
+  isAsset: boolean;
   lines: Line[];
   receipts: { stockItemId: string; quantity: number }[];
   trigger: React.ReactNode;
@@ -74,11 +76,18 @@ export function ReceivePurchaseOrderDialog({
 
   const receiveMutation = useMutation(
     trpc.procurement.receive.mutationOptions({
-      onSuccess: ({ received: n }) => {
+      onSuccess: ({ received: n, registered: r }) => {
         toast({
           title: "Purchase order received",
-          description: `${isStock ? `${n} ${n === 1 ? "line" : "lines"} added to stock. ` : ""}Budget staff have a payment request.`,
+          description:
+            (isStock ? `${n} ${n === 1 ? "line" : "lines"} added to stock. ` : "") +
+            (r > 0 ? `${r} asset register ${r === 1 ? "entry" : "entries"} added. ` : "") +
+            "Budget staff have a payment request.",
         });
+        if (r > 0) {
+          queryClient.invalidateQueries({ queryKey: trpc.asset.pathKey() });
+          queryClient.invalidateQueries({ queryKey: trpc.assetCreation.pathKey() });
+        }
         queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: procurementId }) });
         queryClient.invalidateQueries({ queryKey: trpc.procurement.list.queryKey() });
         queryClient.invalidateQueries({ queryKey: trpc.stock.list.queryKey() });
@@ -133,6 +142,7 @@ export function ReceivePurchaseOrderDialog({
               {isStock
                 ? "Enter the receiving document and what was delivered against each requisition line; it goes into stock. "
                 : "Enter the receiving document for the delivery. "}
+              {isAsset && "Completed asset creation forms get their asset register entries. "}
               Budget staff then get a payment request.
             </DialogDescription>
           </div>

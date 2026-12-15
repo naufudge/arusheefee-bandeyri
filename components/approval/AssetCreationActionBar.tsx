@@ -114,13 +114,17 @@ export function AssetCreationActionBar({
   );
   const sapMutation = useMutation(
     trpc.assetCreation.sapUpdate.mutationOptions({
-      onSuccess: ({ registered }) => {
+      onSuccess: ({ registered, register }) => {
         toast({
           title: "SAP update signed",
           description:
-            registered > 0
+            register === "added"
               ? `${registered} register ${registered === 1 ? "entry" : "entries"} added.`
-              : undefined,
+              : register === "awaiting_po"
+                ? "Its register entries are added when the purchase order is received."
+                : register === "manual"
+                  ? "It isn't part of a procurement, so add its entries in the asset register."
+                  : undefined,
         });
         setSapOpen(false);
         invalidate();

@@ -301,9 +301,15 @@ const AssetCreationDetailPage = ({ params }: { params: Promise<{ formNum: string
                       <span className="col-span-2 flex flex-wrap gap-1.5 sm:col-span-1">
                         {f.assets.length === 0 ? (
                           <span className="text-xs text-muted-foreground/60">
-                            {ac.requestType === "CREATE" && ac.status !== "COMPLETED"
-                              ? "Added when completed"
-                              : "—"}
+                            {ac.requestType !== "CREATE"
+                              ? "—"
+                              : !ac.procurement
+                                ? "Add in the asset register"
+                                : ac.procurement.poReceivedAt
+                                  ? ac.status === "COMPLETED" ? "—" : "Added when completed"
+                                  : ac.status === "COMPLETED"
+                                    ? "Added when the PO is received"
+                                    : "Added when completed and the PO is received"}
                           </span>
                         ) : (
                           f.assets.map((a) =>
