@@ -153,7 +153,11 @@ export const openPaymentRequestWhere = {
 
 /** A document a PV's PDF carries from its procurement. */
 export type PvBundleDoc =
-  | { kind: "files"; label: string; files: { id: number; mimeType: string | null; originalName: string | null }[] }
+  | {
+      kind: "files";
+      label: string;
+      files: { id: number; mimeType: string | null; originalName: string | null; description: string }[];
+    }
   | { kind: "cea" | "assetCreation" | "priceEval" | "gsr"; label: string; num: string };
 
 /**
@@ -186,7 +190,7 @@ export async function pvBundleDocs(
   // Same rule as opening the files one by one (app/api/attachment).
   const files = await db.attachment.findMany({
     where: { reference_id: procurementId, reference_type: { in: [PO_FILE_TYPES.invoice, PO_FILE_TYPES.po] } },
-    select: { id: true, mimeType: true, originalName: true, reference_type: true },
+    select: { id: true, mimeType: true, originalName: true, description: true, reference_type: true },
     orderBy: { id: "asc" },
   });
   if (files.length && (await checkAttachmentAccess(session, PO_FILE_TYPES.invoice, procurementId, "read"))) {
@@ -196,7 +200,7 @@ export async function pvBundleDocs(
       [PO_FILE_TYPES.invoice, "Invoice"],
       [PO_FILE_TYPES.po, "Purchase order"],
     ] as const) {
-      const group = files.filter((f) => f.reference_type === type).map(({ id, mimeType, originalName }) => ({ id, mimeType, originalName }));
+      const group = files.filter((f) => f.reference_type === type).map(({ id, mimeType, originalName, description }) => ({ id, mimeType, originalName, description }));
       if (group.length) docs.push({ kind: "files", label, files: group });
     }
   }

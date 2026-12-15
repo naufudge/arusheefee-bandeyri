@@ -28,6 +28,7 @@ import { ApprovalTimeline } from "@/components/approval/ApprovalTimeline";
 import { PVActionBar } from "@/components/approval/PVActionBar";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import DownloadPdf from "@/components/pv/DownloadPdf";
+import { ProcurementDocuments } from "@/components/pv/ProcurementDocuments";
 import VoucherCard from "@/components/pv/VoucherCard";
 import { cn } from "@/lib/utils";
 import { isForeignCurrency, toMvr } from "@/utils/currency";
@@ -464,6 +465,13 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
                 embedViewer
               />
             </div>
+
+            {/* Then its procurement's documents, in the order the PDF prints them. */}
+            {pv.procurement && (
+              <div className="lg:col-span-3">
+                <ProcurementDocuments pvNum={pv.pvNum} viewerClassName="h-[55vh] sm:h-[70vh]" />
+              </div>
+            )}
 
             {/* Timeline */}
             <section className="lg:col-span-3">

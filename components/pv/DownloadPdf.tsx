@@ -94,31 +94,12 @@ async function bundlePart(
   errors: string[],
   skipped: string[],
 ): Promise<BundlePart[]> {
-  switch (doc.kind) {
-    case "files":
-      return [{ label: doc.label, attachments: doc.files }];
-    case "cea": {
-      const { buildCeaPdf } = await import("@/components/cea/DownloadCeaPdf");
-      return [{ label: doc.label, blob: await buildCeaPdf(queryClient, trpc, doc.num) }];
-    }
-    case "assetCreation": {
-      const { buildAssetCreationPdf } = await import("@/components/asset-creation/DownloadAssetCreationPdf");
-      const { blob } = await buildAssetCreationPdf(queryClient, trpc, doc.num);
-      return [{ label: doc.label, blob }];
-    }
-    case "priceEval": {
-      // With its quotations, as its own download has them.
-      const { buildPriceEvalPdf } = await import("@/components/price-evaluation/DownloadPriceEvalPdf");
-      const result = await buildPriceEvalPdf(queryClient, trpc, doc.num);
-      errors.push(...result.errors);
-      skipped.push(...result.skipped);
-      return [{ label: doc.label, blob: result.blob }];
-    }
-    case "gsr": {
-      const { buildGsrPdf } = await import("@/components/gsr/DownloadGsrPdf");
-      return [{ label: doc.label, blob: await buildGsrPdf(queryClient, trpc, doc.num) }];
-    }
-  }
+  if (doc.kind === "files") return [{ label: doc.label, attachments: doc.files }];
+  const { buildProcurementDocPdf } = await import("@/components/pv/procurement-docs");
+  const result = await buildProcurementDocPdf(queryClient, trpc, doc);
+  errors.push(...result.errors);
+  skipped.push(...result.skipped);
+  return [{ label: doc.label, blob: result.blob }];
 }
 
 const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {

@@ -810,6 +810,17 @@ export const pvRouter = router({
       });
     }),
 
+  // A procurement PV's reference documents, in print order (invoices, PO,
+  // CEA, asset creation, price evaluation, GSR), limited to what the user
+  // may read. Null for a PV outside a procurement.
+  referenceDocs: permissionProcedure("pv:read")
+    .input(getPvByNumSchema)
+    .query(async ({ ctx, input }) => {
+      const pv = await ctx.prisma.pV.findUnique({ where: { pvNum: input.pvNum }, select: { procurementId: true } });
+      if (!pv) throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
+      return pv.procurementId ? pvBundleDocs(ctx.prisma, ctx.session, pv.procurementId) : null;
+    }),
+
   // What a new PV takes from a received PO's procurement forms (vendor, GL,
   // total, invoice lines…). Null before the PO is received: the same point
   // Budget staff can open its invoices.

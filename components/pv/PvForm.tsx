@@ -454,8 +454,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
           description: `Successfully created a new PV!${joinedNote(data.procurement, procurementId)}`,
         });
         setSubmitBtnState(true);
-        // Opened from a procurement: go back to it.
-        if (procurementId) router.push(`/procurement/${procurementId}`);
+        router.push(`/pv/${encodeURIComponent(data.pvNum)}`);
       },
       onError: (error) => {
         toast({
