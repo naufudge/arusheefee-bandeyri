@@ -23,6 +23,7 @@ import { receiveIntoStock, reverseProcurementReceipts } from "../lib/stock";
 import { lockPoReceived, registerReceivedSets } from "../lib/asset-register";
 import {
   PO_FILE_TYPES,
+  BANDEYRI_GSR_FILE_TYPE,
   paymentRequestState,
   procurementProgress,
   type ProcurementDocType,
@@ -238,11 +239,18 @@ function summarize(p: WithDocs) {
     poReceivingDocNum: p.poReceivingDocNum,
     paymentRequestClosedAt: p.paymentRequestClosedAt,
     paymentRequest: paymentRequestState({ ...p, pvCount: p.pvs.length }),
+    bandeyriGsrApprovedAt: p.bandeyriGsrApprovedAt,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     createdBy: p.createdBy,
     ...docs,
-    progress: procurementProgress({ isAsset: p.isAsset, poNum: p.poNum, poReceivedAt: p.poReceivedAt, ...docs }),
+    progress: procurementProgress({
+      isAsset: p.isAsset,
+      poNum: p.poNum,
+      poReceivedAt: p.poReceivedAt,
+      bandeyriGsrApprovedAt: p.bandeyriGsrApprovedAt,
+      ...docs,
+    }),
   };
 }
 
@@ -544,7 +552,7 @@ export const procurementRouter = router({
       await findOr404(ctx.prisma, input.id);
       const fileWhere = {
         reference_id: input.id,
-        reference_type: { in: [PO_FILE_TYPES.po, PO_FILE_TYPES.invoice] },
+        reference_type: { in: [PO_FILE_TYPES.po, PO_FILE_TYPES.invoice, BANDEYRI_GSR_FILE_TYPE] },
       };
       const files = await ctx.prisma.$transaction(async (tx) => {
         const rows = await tx.attachment.findMany({ where: fileWhere, select: { sharepointFileName: true } });

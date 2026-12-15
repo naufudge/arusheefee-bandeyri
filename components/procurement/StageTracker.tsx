@@ -16,13 +16,14 @@ const NODE: Record<StageState, string> = {
   empty: "border-dashed border-muted-foreground/40 bg-background text-muted-foreground/60",
 };
 
-// One column per stage on desktop (an asset purchase has seven).
+// One column per stage on desktop (an asset purchase has eight).
 const COLS: Record<number, string> = {
   3: "sm:grid-cols-3",
   4: "sm:grid-cols-4",
   5: "sm:grid-cols-5",
   6: "sm:grid-cols-6",
   7: "sm:grid-cols-7",
+  8: "sm:grid-cols-8",
 };
 
 const shownStages = (progress: ProcurementProgress): ProcurementStage[] =>

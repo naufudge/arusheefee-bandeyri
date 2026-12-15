@@ -13,6 +13,8 @@ import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getAssetCoding, getOfficeStamp } from "../lib/settings";
 import { assertProcurementSlot } from "../lib/procurement";
+import { deleteFile } from "@/lib/sharepoint";
+import { CEA_SIGNED_FILE_TYPE } from "@/lib/procurement";
 import {
   ceaSignProblem,
   nextCeaNum,
@@ -278,7 +280,17 @@ export const ceaRouter = router({
     .input(ceaByNumSchema)
     .mutation(async ({ ctx, input }) => {
       const cea = await findOr404(ctx.prisma, input.ceaNum);
-      await ctx.prisma.capitalExpenditure.delete({ where: { id: cea.id } });
+      // Its signed copies go with it; their SharePoint files after commit.
+      const fileWhere = { reference_type: CEA_SIGNED_FILE_TYPE, reference_id: cea.id };
+      const files = await ctx.prisma.$transaction(async (tx) => {
+        const rows = await tx.attachment.findMany({ where: fileWhere, select: { sharepointFileName: true } });
+        await tx.attachment.deleteMany({ where: fileWhere });
+        await tx.capitalExpenditure.delete({ where: { id: cea.id } });
+        return rows;
+      });
+      await Promise.allSettled(
+        files.flatMap((f) => (f.sharepointFileName ? [deleteFile(f.sharepointFileName)] : [])),
+      );
       return { success: true };
     }),
 
@@ -333,21 +345,31 @@ export const ceaRouter = router({
     .mutation(async ({ ctx, input }) => {
       const cea = await findOr404(ctx.prisma, input.ceaNum);
       const userId = ctx.session.user.id;
+      if (cea.status === "COMPLETED") {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Its final signed copy is uploaded. Remove the signed copy first, then reopen the form.",
+        });
+      }
       if (cea.status !== "SIGNED") {
         throw new TRPCError({ code: "FORBIDDEN", message: "Only a signed CEA form can be reopened." });
       }
       if (cea.requestedById !== userId && !ctx.session.permissions?.includes("cea:edit_locked")) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Only the requester can reopen this form." });
       }
-      await ctx.prisma.$transaction([
-        ctx.prisma.approvalEvent.create({
-          data: { kind: "CEA_REOPENED", capitalExpenditureId: cea.id, actorId: userId },
-        }),
-        ctx.prisma.capitalExpenditure.update({
-          where: { id: cea.id },
+      await ctx.prisma.$transaction(async (tx) => {
+        // Guarded: a signed copy uploaded meanwhile keeps it from reopening.
+        const { count } = await tx.capitalExpenditure.updateMany({
+          where: { id: cea.id, status: "SIGNED" },
           data: { status: "DRAFT", signedAt: null },
-        }),
-      ]);
+        });
+        if (count === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "This CEA form changed meanwhile. Reload and try again." });
+        }
+        await tx.approvalEvent.create({
+          data: { kind: "CEA_REOPENED", capitalExpenditureId: cea.id, actorId: userId },
+        });
+      });
       return { status: "DRAFT" as const };
     }),
 
@@ -356,7 +378,7 @@ export const ceaRouter = router({
     .input(ceaByNumSchema)
     .query(async ({ ctx, input }) => {
       const cea = shape(await findOr404(ctx.prisma, input.ceaNum));
-      const signed = cea.status === "SIGNED";
+      const signed = cea.status === "SIGNED" || cea.status === "COMPLETED";
       const [signature, stamp] = await Promise.all([
         signed && cea.requestedById ? getSignatureDataUrl(ctx.prisma, cea.requestedById) : Promise.resolve(null),
         signed ? getOfficeStamp(ctx.prisma) : Promise.resolve(null),

@@ -1,8 +1,9 @@
+import type { Prisma } from "@prisma/client";
 import type { Session } from "next-auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission, type Permission } from "@/lib/permissions";
 import { detectPdfImage } from "@/lib/image-check";
-import { PO_FILE_TYPES } from "@/lib/procurement";
+import { BANDEYRI_GSR_FILE_TYPE, CEA_SIGNED_FILE_TYPE, PO_FILE_TYPES } from "@/lib/procurement";
 
 // Who may read, upload and delete each reference type's attachments
 // (app/api/attachment). Types not listed (signatures, …) have their own
@@ -23,18 +24,30 @@ const GENERIC_TYPES = new Set(["pv", "petty_cash", "price_evaluation"]);
 
 // A procurement's PO and invoices: managed under its purchase order.
 const PO_TYPES = new Set<string>([PO_FILE_TYPES.po, PO_FILE_TYPES.invoice]);
+// Files whose first upload completes a stage and whose last removal undoes it:
+// a CEA's final signed copy, and a procurement's Bandeyri GSR approval.
+const STAGE_TYPES = new Set<string>([CEA_SIGNED_FILE_TYPE, BANDEYRI_GSR_FILE_TYPE]);
 
-export const isKnownAttachmentType = (type: string) => GENERIC_TYPES.has(type) || PO_TYPES.has(type);
+export const isKnownAttachmentType = (type: string) =>
+  GENERIC_TYPES.has(type) || PO_TYPES.has(type) || STAGE_TYPES.has(type);
 
-/** PO files are checked strictly: PDF or image only, size-capped, listed per procurement. */
+/** PO files: kept once the PO is received (the delete route checks). */
 export const isPoFileType = (type: string) => PO_TYPES.has(type);
 
-export const PO_FILE_MAX_BYTES = 20 * 1024 * 1024;
+/** Stage files: their add and remove move the record's stage (see below). */
+export const isStageFileType = (type: string) => STAGE_TYPES.has(type);
+
+/** Checked strictly: PDF or image only, size-capped, listed per record. */
+export const isStrictFileType = (type: string) => PO_TYPES.has(type) || STAGE_TYPES.has(type);
+
+export const STRICT_FILE_MAX_BYTES = 20 * 1024 * 1024;
+
+const missing = (perm: Permission): Refusal => ({ status: 403, error: `Missing permission: ${perm}` });
 
 /**
  * Checks the session may act on a type's attachments for a record. Null
- * when allowed. For PO files the procurement must exist; Budget staff may read
- * them once the PO is received (they work from the invoice).
+ * when allowed. The record must exist. Budget staff may read a procurement's
+ * files once its PO is received (they work from the invoice).
  */
 export async function checkAttachmentAccess(
   session: Session,
@@ -44,10 +57,21 @@ export async function checkAttachmentAccess(
 ): Promise<Refusal | null> {
   if (GENERIC_TYPES.has(type)) {
     const perm = GENERIC[action];
-    return hasPermission(session, perm) ? null : { status: 403, error: `Missing permission: ${perm}` };
+    return hasPermission(session, perm) ? null : missing(perm);
   }
-  if (!PO_TYPES.has(type)) return { status: 400, error: "Unsupported referenceType" };
+  if (!PO_TYPES.has(type) && !STAGE_TYPES.has(type)) return { status: 400, error: "Unsupported referenceType" };
   if (!referenceId) return { status: 400, error: "referenceId is required" };
+
+  if (type === CEA_SIGNED_FILE_TYPE) {
+    const cea = await prisma.capitalExpenditure.findUnique({ where: { id: referenceId }, select: { status: true } });
+    if (!cea) return { status: 404, error: "CEA form not found" };
+    if (action === "read") return hasPermission(session, "cea:read") ? null : missing("cea:read");
+    if (!hasPermission(session, "cea:update")) return missing("cea:update");
+    if (action === "upload" && cea.status === "DRAFT") {
+      return { status: 409, error: "Sign the CEA form before uploading its signed copy." };
+    }
+    return null;
+  }
 
   const p = await prisma.procurement.findUnique({ where: { id: referenceId }, select: { poReceivedAt: true } });
   if (!p) return { status: 404, error: "Procurement not found" };
@@ -55,12 +79,109 @@ export async function checkAttachmentAccess(
   if (action === "read") {
     if (hasPermission(session, "procurement:read")) return null;
     if (p.poReceivedAt && hasPermission(session, "pv:create")) return null;
-    return { status: 403, error: "Missing permission: procurement:read" };
+    return missing("procurement:read");
   }
-  if (!hasPermission(session, "procurement:purchase_order")) {
-    return { status: 403, error: "Missing permission: procurement:purchase_order" };
+  const perm: Permission = type === BANDEYRI_GSR_FILE_TYPE ? "procurement:bandeyri_gsr" : "procurement:purchase_order";
+  return hasPermission(session, perm) ? null : missing(perm);
+}
+
+/** Thrown inside a stage file's transaction when the record can't take it. */
+export class StageFileRefusal extends Error {
+  constructor(readonly refusal: Refusal) {
+    super(refusal.error);
   }
-  return null;
+}
+
+/**
+ * In the upload's transaction, after the row is created: locks the record,
+ * re-checks it can take the file, and with the first file completes the stage
+ * (a CEA → COMPLETED; a procurement's Bandeyri GSR approval set), recording
+ * the event.
+ */
+export async function stageFileAdded(
+  tx: Prisma.TransactionClient,
+  type: string,
+  referenceId: string,
+  actorId: string,
+  label: string,
+) {
+  const now = new Date();
+  if (type === CEA_SIGNED_FILE_TYPE) {
+    // Unconditional, so it always locks; then the status is current.
+    await tx.capitalExpenditure.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
+    const cea = await tx.capitalExpenditure.findUnique({ where: { id: referenceId }, select: { status: true } });
+    if (!cea) throw new StageFileRefusal({ status: 404, error: "CEA form not found" });
+    if (cea.status === "DRAFT") {
+      throw new StageFileRefusal({ status: 409, error: "Sign the CEA form before uploading its signed copy." });
+    }
+    const { count } = await tx.capitalExpenditure.updateMany({
+      where: { id: referenceId, status: "SIGNED" },
+      data: { status: "COMPLETED", completedAt: now },
+    });
+    if (count > 0) {
+      await tx.approvalEvent.create({
+        data: { kind: "CEA_COMPLETED", capitalExpenditureId: referenceId, actorId, comment: label },
+      });
+    }
+    return;
+  }
+  if (type === BANDEYRI_GSR_FILE_TYPE) {
+    await tx.procurement.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
+    const { count } = await tx.procurement.updateMany({
+      where: { id: referenceId, bandeyriGsrApprovedAt: null },
+      data: { bandeyriGsrApprovedAt: now },
+    });
+    if (count > 0) {
+      await tx.approvalEvent.create({
+        data: { kind: "BANDEYRI_GSR_APPROVED", procurementId: referenceId, actorId, comment: label },
+      });
+    }
+  }
+}
+
+/**
+ * In the delete's transaction, after the row is removed: locks the record
+ * and, when no file of the type is left, undoes the stage and records it.
+ */
+export async function stageFileRemoved(
+  tx: Prisma.TransactionClient,
+  type: string,
+  referenceId: string,
+  actorId: string,
+  label: string,
+) {
+  const now = new Date();
+  if (type === CEA_SIGNED_FILE_TYPE) {
+    await tx.capitalExpenditure.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
+  } else {
+    await tx.procurement.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
+  }
+  const left = await tx.attachment.count({ where: { reference_type: type, reference_id: referenceId } });
+  if (left > 0) return;
+
+  if (type === CEA_SIGNED_FILE_TYPE) {
+    const { count } = await tx.capitalExpenditure.updateMany({
+      where: { id: referenceId, status: "COMPLETED" },
+      data: { status: "SIGNED", completedAt: null },
+    });
+    if (count > 0) {
+      await tx.approvalEvent.create({
+        data: { kind: "CEA_SIGNED_COPY_REMOVED", capitalExpenditureId: referenceId, actorId, comment: label },
+      });
+    }
+    return;
+  }
+  if (type === BANDEYRI_GSR_FILE_TYPE) {
+    const { count } = await tx.procurement.updateMany({
+      where: { id: referenceId, bandeyriGsrApprovedAt: { not: null } },
+      data: { bandeyriGsrApprovedAt: null },
+    });
+    if (count > 0) {
+      await tx.approvalEvent.create({
+        data: { kind: "BANDEYRI_GSR_REMOVED", procurementId: referenceId, actorId, comment: label },
+      });
+    }
+  }
 }
 
 /** The file's real type from its first bytes: PDF, PNG or JPEG, else null. */

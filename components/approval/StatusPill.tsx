@@ -287,8 +287,14 @@ const CEA_STATUS_STYLE: Record<CeaStatus, { label: string; classes: string; dot:
     classes: "bg-muted text-muted-foreground",
     dot: "bg-muted-foreground/60",
   },
+  // Signed in the app; the final copy signed on paper isn't uploaded yet.
   SIGNED: {
-    label: "Signed",
+    label: "Awaiting signed copy",
+    classes: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+    dot: "bg-amber-500",
+  },
+  COMPLETED: {
+    label: "Completed",
     classes: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300",
     dot: "bg-emerald-500",
   },

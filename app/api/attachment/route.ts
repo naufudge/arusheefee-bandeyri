@@ -3,13 +3,17 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import {
   buildSharePointFileName,
+  deleteFile,
   uploadFile,
 } from "@/lib/sharepoint";
 import {
-  PO_FILE_MAX_BYTES,
+  STRICT_FILE_MAX_BYTES,
+  StageFileRefusal,
   checkAttachmentAccess,
-  isPoFileType,
+  isStageFileType,
+  isStrictFileType,
   sniffFileType,
+  stageFileAdded,
 } from "@/server/lib/attachment-policy";
 
 // Which reference types this route serves, and who may use them, is in
@@ -47,10 +51,10 @@ export async function POST(request: NextRequest) {
   const refusal = await checkAttachmentAccess(session, referenceType, referenceId, "upload");
   if (refusal) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
 
-  const strict = isPoFileType(referenceType);
+  const strict = isStrictFileType(referenceType);
   const tooBig = { error: "The file is too large (20 MB at most)." };
-  // Refuse an oversized PO file before reading it.
-  if (strict && Number(request.headers.get("content-length") ?? 0) > PO_FILE_MAX_BYTES) {
+  // Refuse an oversized file before reading it.
+  if (strict && Number(request.headers.get("content-length") ?? 0) > STRICT_FILE_MAX_BYTES) {
     return NextResponse.json(tooBig, { status: 413 });
   }
 
@@ -71,7 +75,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Empty file body" }, { status: 400 });
   }
   if (strict) {
-    if (buffer.byteLength > PO_FILE_MAX_BYTES) return NextResponse.json(tooBig, { status: 413 });
+    if (buffer.byteLength > STRICT_FILE_MAX_BYTES) return NextResponse.json(tooBig, { status: 413 });
     // The real type from the bytes, not the browser's say-so.
     const sniffed = sniffFileType(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16)));
     if (!sniffed) {
@@ -92,21 +96,32 @@ export async function POST(request: NextRequest) {
       { name: sharepointFileName },
     );
 
-    const attachment = await prisma.attachment.create({
-      data: {
-        description,
-        mimeType: mimeType || null,
-        originalName,
-        sharepointFileName,
-        sharepointUrl: result.webUrl,
-        createdById: session.user.id,
-        reference_id: referenceId,
-        reference_type: referenceType,
-      },
-    });
+    const data = {
+      description,
+      mimeType: mimeType || null,
+      originalName,
+      sharepointFileName,
+      sharepointUrl: result.webUrl,
+      createdById: session.user.id,
+      reference_id: referenceId,
+      reference_type: referenceType,
+    };
+    // A stage file moves its record's stage in the same transaction.
+    const attachment = isStageFileType(referenceType)
+      ? await prisma.$transaction(async (tx) => {
+          const row = await tx.attachment.create({ data });
+          await stageFileAdded(tx, referenceType, referenceId, session.user.id, description);
+          return row;
+        })
+      : await prisma.attachment.create({ data });
 
     return NextResponse.json({ attachment }, { status: 201 });
   } catch (err) {
+    if (err instanceof StageFileRefusal) {
+      // The record changed after the first check; drop the uploaded file.
+      await deleteFile(sharepointFileName).catch(() => undefined);
+      return NextResponse.json({ error: err.refusal.error }, { status: err.refusal.status });
+    }
     const message = err instanceof Error ? err.message : "Upload failed";
     return NextResponse.json(
       { error: "An error occurred uploading file", detail: message },

@@ -1,7 +1,13 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { Session } from "next-auth";
 import { TRPCError } from "@trpc/server";
-import { isAssetOnlyStage, PO_FILE_TYPES, type ProcurementDocType } from "@/lib/procurement";
+import {
+  BANDEYRI_GSR_FILE_TYPE,
+  CEA_SIGNED_FILE_TYPE,
+  isAssetOnlyStage,
+  PO_FILE_TYPES,
+  type ProcurementDocType,
+} from "@/lib/procurement";
 import { hasPermission, type Permission } from "@/lib/permissions";
 import { computeComparison, ratesByPosition } from "@/lib/price-eval";
 import { peSource, resolveCea } from "@/lib/cea";
@@ -152,30 +158,39 @@ export const openPaymentRequestWhere = {
 } satisfies Prisma.ProcurementWhereInput;
 
 /** A document a PV's PDF carries from its procurement. */
+type PvBundleFile = { id: number; mimeType: string | null; originalName: string | null; description: string };
 export type PvBundleDoc =
-  | {
-      kind: "files";
-      label: string;
-      files: { id: number; mimeType: string | null; originalName: string | null; description: string }[];
-    }
-  | { kind: "cea" | "assetCreation" | "priceEval" | "gsr"; label: string; num: string };
+  | { kind: "files"; label: string; files: PvBundleFile[] }
+  | { kind: "assetCreation" | "priceEval" | "gsr"; label: string; num: string };
+
+const bundleFile = ({ id, mimeType, originalName, description }: PvBundleFile): PvBundleFile => ({
+  id,
+  mimeType,
+  originalName,
+  description,
+});
 
 /**
- * The procurement's documents a PV's PDF appends, in print order: latest
- * stage first, the GSR last. Only those the user may read are listed; the
- * others are named (by type, not number) in `withheld`.
+ * A procurement PV's reference documents, in print order: invoices, the PO,
+ * the signed CEA, asset creation, the Bandeyri GSR approval, the price
+ * evaluation, the GSR. Null when the PV isn't in a procurement, or has
+ * attachments of its own (those are then its reference documents). Only
+ * what the user may read is listed; the rest are named by type in `withheld`.
  */
 export async function pvBundleDocs(
   db: Pick<PrismaClient, "procurement" | "attachment">,
   session: Session,
-  procurementId: string,
-): Promise<{ docs: PvBundleDoc[]; withheld: string[] }> {
+  pv: { id: string; procurementId: string | null },
+): Promise<{ docs: PvBundleDoc[]; withheld: string[] } | null> {
+  if (!pv.procurementId) return null;
+  if ((await db.attachment.count({ where: { reference_type: "pv", reference_id: pv.id } })) > 0) return null;
+  const procurementId = pv.procurementId;
   const p = await db.procurement.findUnique({
     where: { id: procurementId },
     select: {
       gsrForm: { select: { gsrFormNum: true } },
       priceEvaluation: { select: { evalNum: true } },
-      capitalExpenditure: { select: { ceaNum: true } },
+      capitalExpenditure: { select: { id: true, ceaNum: true, status: true } },
       // One PDF per set, fetched by any of its form numbers.
       assetCreations: {
         select: { forms: { select: { formNum: true }, orderBy: { position: "asc" }, take: 1 } },
@@ -183,40 +198,56 @@ export async function pvBundleDocs(
       },
     },
   });
+  if (!p) return null;
   const docs: PvBundleDoc[] = [];
   const withheld: string[] = [];
-  if (!p) return { docs, withheld };
+  const withhold = (type: string) => {
+    if (!withheld.includes(type)) withheld.push(type);
+  };
+  const select = { id: true, mimeType: true, originalName: true, description: true, reference_type: true } as const;
 
-  // Same rule as opening the files one by one (app/api/attachment).
+  // The procurement's own files, under the same rule as opening them one by
+  // one (app/api/attachment).
   const files = await db.attachment.findMany({
-    where: { reference_id: procurementId, reference_type: { in: [PO_FILE_TYPES.invoice, PO_FILE_TYPES.po] } },
-    select: { id: true, mimeType: true, originalName: true, description: true, reference_type: true },
+    where: {
+      reference_id: procurementId,
+      reference_type: { in: [PO_FILE_TYPES.invoice, PO_FILE_TYPES.po, BANDEYRI_GSR_FILE_TYPE] },
+    },
+    select,
     orderBy: { id: "asc" },
   });
-  if (files.length && (await checkAttachmentAccess(session, PO_FILE_TYPES.invoice, procurementId, "read"))) {
-    withheld.push("Invoices and purchase order");
-  } else {
-    for (const [type, label] of [
-      [PO_FILE_TYPES.invoice, "Invoice"],
-      [PO_FILE_TYPES.po, "Purchase order"],
-    ] as const) {
-      const group = files.filter((f) => f.reference_type === type).map(({ id, mimeType, originalName, description }) => ({ id, mimeType, originalName, description }));
-      if (group.length) docs.push({ kind: "files", label, files: group });
-    }
-  }
-
+  const canReadFiles =
+    files.length > 0 && (await checkAttachmentAccess(session, PO_FILE_TYPES.invoice, procurementId, "read")) === null;
+  const fileGroup = (type: string, label: string) => {
+    const group = files.filter((f) => f.reference_type === type).map(bundleFile);
+    if (!group.length) return;
+    if (canReadFiles) docs.push({ kind: "files", label, files: group });
+    else withhold(label);
+  };
   const add = (perm: Permission, type: string, doc: PvBundleDoc) => {
     if (hasPermission(session, perm)) docs.push(doc);
-    else if (!withheld.includes(type)) withheld.push(type);
+    else withhold(type);
   };
-  if (p.capitalExpenditure) {
-    const num = p.capitalExpenditure.ceaNum;
-    add("cea:read", "CEA", { kind: "cea", label: `CEA ${num}`, num });
+
+  fileGroup(PO_FILE_TYPES.invoice, "Invoice");
+  fileGroup(PO_FILE_TYPES.po, "Purchase order");
+  // The CEA only once its final signed copy is uploaded, and as that copy.
+  const cea = p.capitalExpenditure;
+  if (cea?.status === "COMPLETED") {
+    const signed = await db.attachment.findMany({
+      where: { reference_type: CEA_SIGNED_FILE_TYPE, reference_id: cea.id },
+      select,
+      orderBy: { id: "asc" },
+    });
+    if (signed.length) {
+      add("cea:read", "CEA", { kind: "files", label: `Signed CEA ${cea.ceaNum}`, files: signed.map(bundleFile) });
+    }
   }
   for (const set of p.assetCreations) {
     const num = set.forms[0]?.formNum;
     if (num) add("assetcreation:read", "Asset creation form", { kind: "assetCreation", label: `Asset creation form ${num}`, num });
   }
+  fileGroup(BANDEYRI_GSR_FILE_TYPE, "Bandeyri GSR approval");
   if (p.priceEvaluation) {
     const num = p.priceEvaluation.evalNum;
     add("priceeval:read", "Price evaluation", { kind: "priceEval", label: `Price evaluation ${num}`, num });

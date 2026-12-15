@@ -49,7 +49,8 @@ import { formatNumberWithCommas } from "@/utils/helpers";
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
   { value: "DRAFT", label: "Draft" },
-  { value: "SIGNED", label: "Signed" },
+  { value: "SIGNED", label: "Awaiting signed copy" },
+  { value: "COMPLETED", label: "Completed" },
 ] as const;
 
 const CeaRegisterPage = () => {
@@ -119,6 +120,7 @@ const CeaRegisterPage = () => {
       total: list.length,
       drafts: list.filter((c) => c.status === "DRAFT").length,
       signed: list.filter((c) => c.status === "SIGNED").length,
+      completed: list.filter((c) => c.status === "COMPLETED").length,
       value: list.reduce((sum, c) => sum + (c.resolved.total ?? 0), 0),
     };
   }, [forms]);
@@ -159,9 +161,9 @@ const CeaRegisterPage = () => {
           Array.from({ length: 4 }).map((_, i) => <KpiSkeleton key={i} />)
         ) : (
           <>
-            <KpiCard label="Forms" icon={Landmark} value={stats.total.toString()} sub="all years" />
+            <KpiCard label="Forms" icon={Landmark} value={stats.total.toString()} sub={`${stats.completed} completed`} />
             <KpiCard label="Drafts" icon={FilePen} value={stats.drafts.toString()} sub="not signed yet" />
-            <KpiCard label="Signed" icon={CircleCheck} value={stats.signed.toString()} sub="ready to print" />
+            <KpiCard label="Awaiting copy" icon={CircleCheck} value={stats.signed.toString()} sub="signed copy not uploaded" />
             <KpiCard
               label="Value"
               icon={Banknote}

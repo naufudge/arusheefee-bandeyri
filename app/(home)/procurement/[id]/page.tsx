@@ -45,6 +45,7 @@ import { StageTracker, ProcurementStatusPill } from "@/components/procurement/St
 import { ProcurementDialog } from "@/components/procurement/ProcurementDialog";
 import { LinkDocumentDialog } from "@/components/procurement/LinkDocumentDialog";
 import { PurchaseOrderSection } from "@/components/procurement/PurchaseOrderSection";
+import { BandeyriGsrSection } from "@/components/procurement/BandeyriGsrSection";
 import type { ProcurementSummary } from "@/components/procurement/types";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useToast } from "@/hooks/use-toast";
@@ -62,6 +63,12 @@ const GSR_LABEL: Record<string, string> = {
   COMPLETED: "Completed",
   REJECTED: "Rejected",
 };
+const CEA_LABEL: Record<string, string> = {
+  DRAFT: "Draft",
+  SIGNED: "Signed · awaiting signed copy",
+  COMPLETED: "Completed",
+};
+
 const PE_LABEL: Record<string, string> = {
   DRAFT: "Draft",
   PENDING_BUDGET_CHECK: "Awaiting budget check",
@@ -124,6 +131,7 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
   const canUpdate = useHasPermission(PERMISSIONS.PROCUREMENT_UPDATE);
   const canDelete = useHasPermission(PERMISSIONS.PROCUREMENT_DELETE);
   const canManagePo = useHasPermission(PERMISSIONS.PROCUREMENT_PURCHASE_ORDER);
+  const canManageBandeyri = useHasPermission(PERMISSIONS.PROCUREMENT_BANDEYRI_GSR);
   const canReceive = useHasPermission(PERMISSIONS.PROCUREMENT_RECEIVE);
   const perms = {
     [PERMISSIONS.GSR_CREATE]: useHasPermission(PERMISSIONS.GSR_CREATE),
@@ -305,6 +313,9 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
                   <PurchaseOrderSection key={stage.key} p={p} index={i} canManage={canManagePo} canReceive={canReceive} />
                 );
               }
+              if (stage.key === "bandeyriGsr") {
+                return <BandeyriGsrSection key={stage.key} p={p} index={i} canManage={canManageBandeyri} />;
+              }
               const ui = STAGE_UI[stage.key];
               const rows = stageRows(p, stage.key);
               const canAddMore = stage.multiple || rows.length === 0;
@@ -412,7 +423,10 @@ function trackerDetail(p: ProcurementSummary): Partial<Record<ProcurementStageKe
       : undefined,
     assetCreation: p.assetCreations.length ? assetCreationDetail(p.assetCreations) : undefined,
     cea: p.capitalExpenditure
-      ? `${p.capitalExpenditure.ceaNum} · ${p.capitalExpenditure.status === "SIGNED" ? "Signed" : "Draft"}`
+      ? `${p.capitalExpenditure.ceaNum} · ${CEA_LABEL[p.capitalExpenditure.status] ?? p.capitalExpenditure.status}`
+      : undefined,
+    bandeyriGsr: p.bandeyriGsrApprovedAt
+      ? `Uploaded ${format(new Date(p.bandeyriGsrApprovedAt), "d MMM")}`
       : undefined,
     asset: p.assets.length ? `${p.assets.length} asset${p.assets.length === 1 ? "" : "s"}` : undefined,
     purchaseOrder: p.poReceivedAt

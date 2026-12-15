@@ -21,6 +21,15 @@ export const PROCUREMENT_STAGES = [
     assetOnly: false,
   },
   {
+    // Recorded on the procurement: the approval document from the Finance
+    // Ministry's Bandeyri system (not this app). Done once it's uploaded.
+    key: "bandeyriGsr",
+    label: "Bandeyri GSR approval",
+    doc: "Bandeyri GSR approval",
+    multiple: false,
+    assetOnly: false,
+  },
+  {
     key: "assetCreation",
     label: "Asset creation",
     doc: "Asset creation form",
@@ -63,10 +72,13 @@ export const PROCUREMENT_STAGES = [
 export type ProcurementStageKey = (typeof PROCUREMENT_STAGES)[number]["key"];
 export type ProcurementStage = (typeof PROCUREMENT_STAGES)[number];
 
-/** Document types that can be linked to a procurement (every stage but the purchase order). */
-export type ProcurementDocType = Exclude<ProcurementStageKey, "purchaseOrder">;
+/** Stages recorded on the procurement itself rather than linked documents. */
+const RECORDED_STAGES = ["bandeyriGsr", "purchaseOrder"] as const;
+
+/** Document types that can be linked to a procurement (every stage but the recorded ones). */
+export type ProcurementDocType = Exclude<ProcurementStageKey, (typeof RECORDED_STAGES)[number]>;
 export const PROCUREMENT_DOC_TYPES = PROCUREMENT_STAGES.map((s) => s.key).filter(
-  (k): k is ProcurementDocType => k !== "purchaseOrder",
+  (k): k is ProcurementDocType => !(RECORDED_STAGES as readonly string[]).includes(k),
 ) as [ProcurementDocType, ...ProcurementDocType[]];
 
 /** The stages a procurement goes through: asset ones only for an asset purchase. */
@@ -103,6 +115,11 @@ export function receivedPerLine(lines: StockLineLike[], receipts: StockReceiptLi
 export const PO_FILE_TYPES = { po: "procurement_po", invoice: "procurement_invoice" } as const;
 export type PoFileType = (typeof PO_FILE_TYPES)[keyof typeof PO_FILE_TYPES];
 
+/** The Bandeyri GSR approval document(s): Attachments on the procurement's id. */
+export const BANDEYRI_GSR_FILE_TYPE = "procurement_bandeyri_gsr";
+/** A CEA's final copy, signed on paper: Attachments on the CEA's id. */
+export const CEA_SIGNED_FILE_TYPE = "cea_signed";
+
 /** A received PO's payment request: open until a PV joins, unless closed. */
 export type PaymentRequestState = "open" | "closed" | "paid" | null;
 
@@ -125,6 +142,7 @@ export interface ProcurementDocsLike {
   capitalExpenditure: { status: string } | null;
   poNum: string | null;
   poReceivedAt: Date | string | null;
+  bandeyriGsrApprovedAt: Date | string | null;
   assets: unknown[];
   pvs: { status: string }[];
 }
@@ -157,9 +175,11 @@ export function procurementProgress(p: ProcurementDocsLike): ProcurementProgress
       : p.assetCreations.every((x) => x.status === "COMPLETED")
         ? "done"
         : "in-progress";
+  const bandeyriGsr: StageState = p.bandeyriGsrApprovedAt ? "done" : "empty";
+  // Done only once the final signed copy is uploaded.
   const cea: StageState = !p.capitalExpenditure
     ? "empty"
-    : p.capitalExpenditure.status === "SIGNED"
+    : p.capitalExpenditure.status === "COMPLETED"
       ? "done"
       : "in-progress";
   const purchaseOrder: StageState = p.poReceivedAt ? "done" : p.poNum ? "in-progress" : "empty";
@@ -167,7 +187,7 @@ export function procurementProgress(p: ProcurementDocsLike): ProcurementProgress
   const pv: StageState =
     p.pvs.length === 0 ? "empty" : p.pvs.some((x) => x.status === "POSTED") ? "done" : "in-progress";
 
-  const stages = { gsr, priceEvaluation, assetCreation, cea, purchaseOrder, asset, pv };
+  const stages = { gsr, priceEvaluation, bandeyriGsr, assetCreation, cea, purchaseOrder, asset, pv };
   const stageKeys = visibleStages(p.isAsset).map((s) => s.key);
   const currentStage = [...stageKeys].reverse().find((k) => stages[k] !== "empty") ?? null;
 

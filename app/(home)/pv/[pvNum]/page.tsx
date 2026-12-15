@@ -4,7 +4,7 @@ import React, { use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   ChevronLeft,
@@ -78,6 +78,7 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
   const canUpdate = useHasPermission(PERMISSIONS.PV_UPDATE);
   const canEditLocked = useHasPermission(PERMISSIONS.PV_EDIT_LOCKED);
   // Attachment gates are independent of the PV's status now.
+  const queryClient = useQueryClient();
   const canUploadAttachments = useHasPermission(PERMISSIONS.ATTACHMENT_UPLOAD);
   const canDeleteAttachments = useHasPermission(PERMISSIONS.ATTACHMENT_DELETE);
 
@@ -463,10 +464,15 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
                 canDelete={editAllowed && canDeleteAttachments}
                 viewerClassName="h-[55vh] sm:h-[70vh]"
                 embedViewer
+                // Its own files replace the procurement's documents below.
+                onChange={() =>
+                  queryClient.invalidateQueries({ queryKey: trpc.pv.referenceDocs.queryKey({ pvNum }) })
+                }
               />
             </div>
 
-            {/* Then its procurement's documents, in the order the PDF prints them. */}
+            {/* With no files of its own, its procurement's documents, in the
+                order the PDF prints them. */}
             {pv.procurement && (
               <div className="lg:col-span-3">
                 <ProcurementDocuments pvNum={pv.pvNum} viewerClassName="h-[55vh] sm:h-[70vh]" />

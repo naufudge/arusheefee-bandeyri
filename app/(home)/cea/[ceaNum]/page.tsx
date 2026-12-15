@@ -4,7 +4,7 @@ import React, { use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   AlertCircle,
@@ -29,6 +29,7 @@ import { SignatoryCard } from "@/components/approval/SignatoryCard";
 import { ApprovalTimeline } from "@/components/approval/ApprovalTimeline";
 import { CeaActionBar } from "@/components/approval/CeaActionBar";
 import { DownloadCeaPdf } from "@/components/cea/DownloadCeaPdf";
+import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import { ceaSignProblem } from "@/lib/cea";
 import { formatNumberWithCommas } from "@/utils/helpers";
 
@@ -53,6 +54,7 @@ const CeaDetailPage = ({ params }: { params: Promise<{ ceaNum: string }> }) => {
   const decodedNum = decodeURIComponent(ceaNum);
   const router = useRouter();
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const { data: session } = useSession();
   const hasAccess = useHasPermission(PERMISSIONS.CEA_READ);
   const canUpdate = useHasPermission(PERMISSIONS.CEA_UPDATE);
@@ -313,6 +315,30 @@ const CeaDetailPage = ({ params }: { params: Promise<{ ceaNum: string }> }) => {
                 </div>
               </section>
             </aside>
+
+            {/* The final copy, signed on paper by the Financial Executive.
+                Uploading it completes the form; removing it reverts that. */}
+            {cea.status !== "DRAFT" && (
+              <div className="space-y-2 lg:col-span-3">
+                {cea.status === "SIGNED" && (
+                  <p className="px-1 text-sm text-muted-foreground">
+                    Upload the copy signed by the Financial Executive to complete this form.
+                  </p>
+                )}
+                <AttachmentSection
+                  referenceType="cea_signed"
+                  referenceId={cea.id}
+                  title="Final signed copy"
+                  accept="application/pdf,image/png,image/jpeg"
+                  descriptionPlaceholder="Description (optional)"
+                  canAdd={canUpdate}
+                  canDelete={canUpdate}
+                  onChange={() => queryClient.invalidateQueries({ queryKey: trpc.cea.pathKey() })}
+                  viewerClassName="h-[55vh] sm:h-[70vh]"
+                  embedViewer
+                />
+              </div>
+            )}
 
             <section className="lg:col-span-3">
               <div className="mb-3 flex items-center gap-2 px-1">

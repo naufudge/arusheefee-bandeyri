@@ -18,7 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { AttachmentViewerModal } from "@/components/attachments/AttachmentViewerModal";
 import { AttachmentPreview } from "@/components/attachments/AttachmentPreview";
 import { getAttachmentKind, isPreviewable } from "@/lib/attachment-kind";
-import type { PoFileType } from "@/lib/procurement";
+import type { BANDEYRI_GSR_FILE_TYPE, CEA_SIGNED_FILE_TYPE, PoFileType } from "@/lib/procurement";
 
 type Attachment = {
   id: number;
@@ -30,7 +30,13 @@ type Attachment = {
 };
 
 interface AttachmentSectionProps {
-  referenceType: "pv" | "petty_cash" | "price_evaluation" | PoFileType;
+  referenceType:
+    | "pv"
+    | "petty_cash"
+    | "price_evaluation"
+    | PoFileType
+    | typeof BANDEYRI_GSR_FILE_TYPE
+    | typeof CEA_SIGNED_FILE_TYPE;
   referenceId: string;
   /** Heading; "Reference documents" by default. */
   title?: string;

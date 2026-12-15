@@ -950,6 +950,8 @@ model CapitalExpenditure {
   requestedBy    Staff?          @relation("CeaRequestedBy", fields: [requestedById], references: [id])
   status         CeaStatus       @default(DRAFT)
   signedAt       DateTime?
+  // When the final signed copy was uploaded (status COMPLETED).
+  completedAt    DateTime?
   approvalEvents ApprovalEvent[]
 
   items CeaItem[]
@@ -1016,6 +1018,10 @@ model Procurement {
   // A received PO's payment request is open until a PV joins, unless Budget
   // staff close it (the reason is on the PAYMENT_REQUEST_CLOSED event).
   paymentRequestClosedAt DateTime?
+
+  // The Finance Ministry's Bandeyri GSR approval: set while its document is
+  // uploaded (procurement_bandeyri_gsr attachments), cleared when removed.
+  bandeyriGsrApprovedAt DateTime?
 
   createdById String?
   createdBy   Staff?  @relation("ProcurementCreatedBy", fields: [createdById], references: [id])
@@ -1174,9 +1180,12 @@ enum AssetCreationStatus {
   REJECTED
 }
 
+// SIGNED: the requester signed in the app. COMPLETED: the final copy, signed
+// on paper by the Financial Executive, is uploaded (cea_signed attachments).
 enum CeaStatus {
   DRAFT
   SIGNED
+  COMPLETED
 }
 
 // DRAFT → PENDING_APPROVAL → APPROVED. REJECTED is a transient label (the
@@ -1247,6 +1256,10 @@ enum ApprovalEventKind {
   PO_RECEIVED
   PO_RECEIPT_UNDONE
   PAYMENT_REQUEST_CLOSED
+  CEA_COMPLETED
+  CEA_SIGNED_COPY_REMOVED
+  BANDEYRI_GSR_APPROVED
+  BANDEYRI_GSR_REMOVED
 }
 
 // Polymorphic timeline table. Exactly one of `pvId` / `pettyCashId` is

@@ -7,6 +7,8 @@ import {
   downloadHeaders,
   isKnownAttachmentType,
   isPoFileType,
+  isStageFileType,
+  stageFileRemoved,
 } from "@/server/lib/attachment-policy";
 
 // The reference types this route serves are those in
@@ -105,6 +107,27 @@ export async function DELETE(
       );
     }
     // After commit; a file left behind in SharePoint is harmless.
+    if (attachment.sharepointFileName) {
+      await deleteFile(attachment.sharepointFileName).catch((err) =>
+        console.error("[attachment DELETE] SharePoint delete failed:", err instanceof Error ? err.message : err),
+      );
+    }
+    return NextResponse.json({ success: true });
+  }
+
+  // A stage file: removing the last one undoes the stage (a CEA back to
+  // signed, a procurement's Bandeyri GSR approval cleared) in the same write.
+  if (isStageFileType(attachment.reference_type)) {
+    await prisma.$transaction(async (tx) => {
+      await tx.attachment.delete({ where: { id: numericId } });
+      await stageFileRemoved(
+        tx,
+        attachment.reference_type,
+        attachment.reference_id,
+        session.user.id,
+        attachment.description || attachment.originalName || "a file",
+      );
+    });
     if (attachment.sharepointFileName) {
       await deleteFile(attachment.sharepointFileName).catch((err) =>
         console.error("[attachment DELETE] SharePoint delete failed:", err instanceof Error ? err.message : err),

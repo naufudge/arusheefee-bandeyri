@@ -11,7 +11,7 @@ export type ProcurementFormDoc = Exclude<ProcurementDoc, { kind: "files" }>;
 /**
  * A procurement form's PDF, exactly as its own download builds it (the price
  * evaluation with its quotations). Shared by the PV's bundled download and its
- * document viewer.
+ * document viewer. The CEA comes as its uploaded signed copy, a file.
  */
 export async function buildProcurementDocPdf(
   queryClient: QueryClient,
@@ -20,10 +20,6 @@ export async function buildProcurementDocPdf(
 ): Promise<BundleResult> {
   const plain = (blob: Blob): BundleResult => ({ blob, errors: [], skipped: [] });
   switch (doc.kind) {
-    case "cea": {
-      const { buildCeaPdf } = await import("@/components/cea/DownloadCeaPdf");
-      return plain(await buildCeaPdf(queryClient, trpc, doc.num));
-    }
     case "assetCreation": {
       const { buildAssetCreationPdf } = await import("@/components/asset-creation/DownloadAssetCreationPdf");
       return plain((await buildAssetCreationPdf(queryClient, trpc, doc.num)).blob);
@@ -43,8 +39,6 @@ export async function buildProcurementDocPdf(
 export function procurementDocHref(doc: Pick<ProcurementFormDoc, "kind" | "num">): string {
   const num = encodeURIComponent(doc.num);
   switch (doc.kind) {
-    case "cea":
-      return `/cea/${num}`;
     case "assetCreation":
       return `/asset-creation/${num}`;
     case "priceEval":

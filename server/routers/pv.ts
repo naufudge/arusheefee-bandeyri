@@ -811,14 +811,18 @@ export const pvRouter = router({
     }),
 
   // A procurement PV's reference documents, in print order (invoices, PO,
-  // CEA, asset creation, price evaluation, GSR), limited to what the user
-  // may read. Null for a PV outside a procurement.
+  // signed CEA, asset creation, Bandeyri GSR approval, price evaluation,
+  // GSR), limited to what the user may read. Null for a PV outside a
+  // procurement, or one with attachments of its own.
   referenceDocs: permissionProcedure("pv:read")
     .input(getPvByNumSchema)
     .query(async ({ ctx, input }) => {
-      const pv = await ctx.prisma.pV.findUnique({ where: { pvNum: input.pvNum }, select: { procurementId: true } });
+      const pv = await ctx.prisma.pV.findUnique({
+        where: { pvNum: input.pvNum },
+        select: { id: true, procurementId: true },
+      });
       if (!pv) throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
-      return pv.procurementId ? pvBundleDocs(ctx.prisma, ctx.session, pv.procurementId) : null;
+      return pvBundleDocs(ctx.prisma, ctx.session, pv);
     }),
 
   // What a new PV takes from a received PO's procurement forms (vendor, GL,
@@ -869,10 +873,9 @@ export const pvRouter = router({
             : Promise.resolve(null),
         ]);
 
-      // A procurement's PV prints with that purchase's documents after it.
-      const bundle = pv.procurementId
-        ? await pvBundleDocs(ctx.prisma, ctx.session, pv.procurementId)
-        : null;
+      // A procurement's PV prints with that purchase's documents after it,
+      // unless it has attachments of its own.
+      const bundle = await pvBundleDocs(ctx.prisma, ctx.session, pv);
 
       return {
         ...pv,

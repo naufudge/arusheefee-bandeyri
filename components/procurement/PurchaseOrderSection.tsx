@@ -1,17 +1,16 @@
 "use client";
 
-import React, { useId, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { format } from "date-fns";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Circle, FileCheck2, Hash, History, PackageCheck, Undo2 } from "lucide-react";
+import { Check, Circle, FileCheck2, Hash, PackageCheck, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
-import { ApprovalTimeline } from "@/components/approval/ApprovalTimeline";
-import { DisclosureButton } from "@/components/fiyes/FormEntries";
 import { ReceivePurchaseOrderDialog } from "./ReceivePurchaseOrderDialog";
+import { StageActivity } from "./StageActivity";
 import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
 import { PO_FILE_TYPES, receivedPerLine } from "@/lib/procurement";
@@ -21,6 +20,8 @@ const LABEL = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-fo
 const BUTTON =
   "inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
 const ACCEPT = "application/pdf,image/png,image/jpeg";
+// This stage's events; the Bandeyri stage shows its own.
+const PO_KINDS = new Set(["PO_NUMBER_CHANGED", "PO_RECEIVED", "PO_RECEIPT_UNDONE", "PAYMENT_REQUEST_CLOSED"]);
 
 /**
  * The purchase order stage: its number, the PO and invoice files, and the
@@ -170,28 +171,8 @@ export function PurchaseOrderSection({
 
       {p.isStock && <StockLines p={p} />}
 
-      {p.events.length > 0 && <Activity events={p.events} />}
+      <StageActivity events={p.events.filter((e) => PO_KINDS.has(e.kind))} />
     </section>
-  );
-}
-
-// Collapsed by default: the state above already says where the PO stands.
-function Activity({ events }: { events: ProcurementSummary["events"] }) {
-  const [shown, setShown] = useState(false);
-  const bodyId = useId();
-  return (
-    <div className="border-t px-4 py-3 sm:px-5">
-      <DisclosureButton shown={shown} onToggle={() => setShown((s) => !s)} controls={bodyId}>
-        <History className="size-4 text-muted-foreground" />
-        <span className={LABEL}>Activity</span>
-        <span className="text-xs tabular-nums text-muted-foreground">{events.length}</span>
-      </DisclosureButton>
-      {shown && (
-        <div id={bodyId} className="pt-3">
-          <ApprovalTimeline events={events} />
-        </div>
-      )}
-    </div>
   );
 }
 

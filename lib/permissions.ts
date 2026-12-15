@@ -93,6 +93,8 @@ export const PERMISSIONS = {
   // receives a stock purchase into stock and raises the payment request).
   PROCUREMENT_PURCHASE_ORDER: "procurement:purchase_order",
   PROCUREMENT_RECEIVE: "procurement:receive",
+  // The Bandeyri GSR approval stage: the Finance Ministry's approval document.
+  PROCUREMENT_BANDEYRI_GSR: "procurement:bandeyri_gsr",
 
   // ----- Price Evaluation -----
   // Procurement quote comparison with a sequential sign-off. Send /
@@ -450,6 +452,12 @@ export const PERMISSION_GROUPS: {
         label: "Receive purchase orders",
         description:
           "Mark a purchase order received with its receiving document number, receiving a stock purchase into stock. This raises the payment request for Budget staff.",
+      },
+      {
+        key: PERMISSIONS.PROCUREMENT_BANDEYRI_GSR,
+        label: "Manage Bandeyri GSR approvals",
+        description:
+          "Upload or remove a procurement's GSR approval from the Finance Ministry's Bandeyri system, which completes that stage.",
       },
     ],
   },

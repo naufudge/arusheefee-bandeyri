@@ -14,6 +14,8 @@ import {
   PenLine,
   PackageCheck,
   Ban,
+  FileCheck2,
+  FileX2,
 } from "lucide-react";
 import type { ApprovalEventKind } from "@prisma/client";
 
@@ -66,6 +68,10 @@ export const KIND_LABEL: Record<ApprovalEventKind, string> = {
   PO_RECEIVED: "Received · payment requested",
   PO_RECEIPT_UNDONE: "Receipt undone",
   PAYMENT_REQUEST_CLOSED: "Payment request closed",
+  CEA_COMPLETED: "Signed copy uploaded · completed",
+  CEA_SIGNED_COPY_REMOVED: "Signed copy removed",
+  BANDEYRI_GSR_APPROVED: "Bandeyri GSR approval uploaded",
+  BANDEYRI_GSR_REMOVED: "Bandeyri GSR approval removed",
 };
 
 export const KIND_ICON: Record<
@@ -115,6 +121,10 @@ export const KIND_ICON: Record<
   PO_RECEIVED: PackageCheck,
   PO_RECEIPT_UNDONE: Undo2,
   PAYMENT_REQUEST_CLOSED: Ban,
+  CEA_COMPLETED: FileCheck2,
+  CEA_SIGNED_COPY_REMOVED: FileX2,
+  BANDEYRI_GSR_APPROVED: FileCheck2,
+  BANDEYRI_GSR_REMOVED: FileX2,
 };
 
 export const KIND_TONE: Record<
@@ -335,6 +345,26 @@ export const KIND_TONE: Record<
     bg: "bg-muted",
     ring: "ring-border",
     icon: "text-muted-foreground",
+  },
+  CEA_COMPLETED: {
+    bg: "bg-emerald-50 dark:bg-emerald-900/20",
+    ring: "ring-emerald-200 dark:ring-emerald-800/60",
+    icon: "text-emerald-600 dark:text-emerald-400",
+  },
+  CEA_SIGNED_COPY_REMOVED: {
+    bg: "bg-amber-50 dark:bg-amber-900/20",
+    ring: "ring-amber-200 dark:ring-amber-800/60",
+    icon: "text-amber-600 dark:text-amber-400",
+  },
+  BANDEYRI_GSR_APPROVED: {
+    bg: "bg-emerald-50 dark:bg-emerald-900/20",
+    ring: "ring-emerald-200 dark:ring-emerald-800/60",
+    icon: "text-emerald-600 dark:text-emerald-400",
+  },
+  BANDEYRI_GSR_REMOVED: {
+    bg: "bg-amber-50 dark:bg-amber-900/20",
+    ring: "ring-amber-200 dark:ring-amber-800/60",
+    icon: "text-amber-600 dark:text-amber-400",
   },
 };
 
