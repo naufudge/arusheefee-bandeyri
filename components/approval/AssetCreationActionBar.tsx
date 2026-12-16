@@ -26,10 +26,19 @@ interface SapUpdateInfo {
   forms: { id: string; formNum: string; sapAssetNum: string | null }[];
   /** Prefilled class: the confirmed one, else the requested one. */
   assetClass: string;
-  /** Register entries completing will add (0 unless it's a Create set). */
+  /** Register entries the set gets (0 unless it's a Create set). */
   registerEntries: number;
+  /** Whether its procurement's PO is received (the entries wait for it); null outside a procurement. */
+  poReceived: boolean | null;
   /** MVR, per form — LVA classes only fit under the limit. */
   originalValue: number | null;
+}
+
+// Mirrors sapUpdate: entries only once the procurement's PO is received.
+function registerHint(n: number, poReceived: boolean | null) {
+  const entries = `${n} asset register ${n === 1 ? "entry" : "entries"}`;
+  if (poReceived === null) return "It isn't part of a procurement, so add its entries in the asset register.";
+  return poReceived ? `Signing adds ${entries}.` : `Its ${entries} are added when the purchase order is received.`;
 }
 
 interface AssetCreationActionBarProps {
@@ -277,8 +286,7 @@ function SapUpdateDialog({
           </DialogTitle>
           <DialogDescription className="mt-1 text-sm text-muted-foreground">
             Enter the number SAP gave each asset, confirm the class, then sign.
-            {sap.registerEntries > 0 &&
-              ` Completing adds ${sap.registerEntries} asset register ${sap.registerEntries === 1 ? "entry" : "entries"}.`}
+            {sap.registerEntries > 0 && ` ${registerHint(sap.registerEntries, sap.poReceived)}`}
           </DialogDescription>
         </div>
 

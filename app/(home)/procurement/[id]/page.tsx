@@ -116,7 +116,7 @@ const STAGE_UI: Record<
     createHref: (id) => `/asset/create?procurementId=${id}`,
     createPerm: PERMISSIONS.ASSET_CREATE,
     createLabel: "Register asset",
-    note: "Added automatically when an asset creation form is completed",
+    note: "Added automatically once the PO is received and the asset creation forms are completed",
   },
   pv: { icon: ReceiptText, createHref: (id) => `/create?procurementId=${id}`, createPerm: PERMISSIONS.PV_CREATE, createLabel: "Create PV" },
 };

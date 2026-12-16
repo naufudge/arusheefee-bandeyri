@@ -852,8 +852,9 @@ export function AssetCreationForm({ assetCreation, source, procurementId }: Asse
           <section className="rounded-md border bg-card p-6">
             <div className={cn(SECTION_LABEL, "mb-1")}>Asset register</div>
             <p className="mb-5 text-xs text-muted-foreground">
-              Not printed. When the SAP update is signed, the register gets one entry per piece
-              under this category.
+              Not printed. Once the set is completed and its procurement&apos;s purchase order is
+              received, the register gets one entry per piece under this category. Outside a
+              procurement, add them in the asset register.
             </p>
             <AssetCategorySelect form={form} />
             <div
@@ -864,7 +865,7 @@ export function AssetCreationForm({ assetCreation, source, procurementId }: Asse
             >
               {registerPrefix ? (
                 <>
-                  Completing adds <span className="font-semibold">{pieces}</span> register{" "}
+                  Adds <span className="font-semibold">{pieces}</span> register{" "}
                   {pieces === 1 ? "entry" : "entries"}, numbered{" "}
                   <span className="font-mono">{registerPrefix}…</span> from the next free number.
                 </>

@@ -297,7 +297,7 @@ export const assetCreationRouter = router({
 
   // SAP updater: records each form's SAP asset number and the confirmed asset
   // class, then signs. Final step → COMPLETED. A Create set also adds its
-  // asset register entries, one per piece, in the same transaction.
+  // register entries (one per piece) if its procurement's PO is already received.
   sapUpdate: protectedProcedure
     .input(sapUpdateSchema)
     .mutation(async ({ ctx, input }) => {
