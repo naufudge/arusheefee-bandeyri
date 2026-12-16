@@ -77,6 +77,8 @@ export const createPvSchema = pvFieldsSchema
   .extend({
     // Create it already linked to a procurement (from the procurement page).
     procurementId: z.string().min(1).optional().nullable(),
+    // From a recurring payment's payment request.
+    recurringPaymentPeriodId: z.string().min(1).max(50).optional().nullable(),
   })
   .superRefine(requireExchangeRate);
 
@@ -114,6 +116,8 @@ export const pvProcurementPrefillSchema = z.union([
   z.object({ poNum: z.string().trim().min(1).max(50) }),
   z.object({ procurementId: z.string().min(1).max(50) }),
 ]);
+
+export const pvRecurringPrefillSchema = z.object({ periodId: z.string().min(1).max(50) });
 
 // Delete PV
 export const deletePvSchema = z.object({

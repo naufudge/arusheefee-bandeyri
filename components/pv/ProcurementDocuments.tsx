@@ -34,9 +34,11 @@ function toTabs(docs: ProcurementDoc[]): Tab[] {
 }
 
 /**
- * A procurement PV's reference documents (invoices, PO, CEA, asset creation,
- * price evaluation with its quotations, GSR), viewed in place. Forms are
- * rendered to PDF the first time their tab is opened.
+ * A procurement or recurring payment PV's reference documents (for a
+ * procurement: invoices, PO, CEA, asset creation, price evaluation with its
+ * quotations, GSR; for a recurring payment: invoices, PO, memo, agreement),
+ * viewed in place. Forms are rendered to PDF the first time their tab is
+ * opened.
  */
 export function ProcurementDocuments({ pvNum, viewerClassName }: { pvNum: string; viewerClassName?: string }) {
   const trpc = useTRPC();
@@ -94,7 +96,7 @@ export function ProcurementDocuments({ pvNum, viewerClassName }: { pvNum: string
       <header className="flex items-center justify-between border-b px-4 py-3">
         <div className="flex items-center gap-2">
           <FileStack className="size-4 text-muted-foreground" />
-          <h3 className="text-sm font-semibold">Procurement documents</h3>
+          <h3 className="text-sm font-semibold">Reference documents</h3>
           <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
             {tabs.length}
           </span>

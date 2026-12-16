@@ -10,6 +10,7 @@ import {
   rejectPvSchema,
   setPvSignatorySchema,
   pvProcurementPrefillSchema,
+  pvRecurringPrefillSchema,
   type PvSignatoryRole,
   type GLDetailInput,
 } from "../schemas/pv.schema";
@@ -18,7 +19,8 @@ import {
   getSignatureDataUrl,
 } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
-import { assertProcurementSlot, procurementBackLink, pvBundleDocs, pvPrefillFrom, pvProcurementId, tidyPoNum } from "../lib/procurement";
+import { assertProcurementSlot, procurementBackLink, pvBundleDocs, pvPrefillFrom, resolvePvLink, tidyPoNum } from "../lib/procurement";
+import { assertPeriodPayable, pvRecurringPrefill } from "../lib/recurring-payment";
 import { toMvr } from "@/utils/currency";
 
 // GL lines as stored: the form sends each line's GL code; the line keeps the
@@ -116,6 +118,13 @@ const pvInclude = {
     orderBy: { createdAt: "asc" },
   },
   procurement: procurementBackLink,
+  recurringPaymentPeriod: {
+    select: {
+      id: true,
+      periodStart: true,
+      recurringPayment: { select: { id: true, name: true, frequency: true } },
+    },
+  },
 } as const;
 
 export const pvRouter = router({
@@ -229,7 +238,7 @@ export const pvRouter = router({
   create: permissionProcedure("pv:create")
     .input(createPvSchema)
     .mutation(async ({ ctx, input }) => {
-      const { invoices, procurementId, ...pvData } = input;
+      const { invoices, procurementId, recurringPaymentPeriodId, ...pvData } = input;
 
       // Check if pvNum already exists
       const existing = await ctx.prisma.pV.findUnique({
@@ -247,16 +256,22 @@ export const pvRouter = router({
         ctx.prisma,
         invoices.flatMap((inv) => inv.glDetails.map((gl) => gl.code)),
       );
+      if (procurementId && recurringPaymentPeriodId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "A PV pays a procurement or a recurring payment, not both." });
+      }
       await assertProcurementSlot(ctx.prisma, procurementId, "pv", ctx.session.permissions);
-      // A PO number that matches a procurement puts the PV in it.
-      const linkedId = await pvProcurementId(ctx.prisma, pvData.poNum, procurementId);
+      // Straight into a recurring payment: only from its raised payment request.
+      if (recurringPaymentPeriodId) await assertPeriodPayable(ctx.prisma, recurringPaymentPeriodId);
+      // A PO number that matches a procurement or a recurring payment puts the PV in it.
+      const link = await resolvePvLink(ctx.prisma, pvData.poNum, { procurementId, recurringPaymentPeriodId });
 
       // Use nested create for PV with invoices and GL details
       return ctx.prisma.pV.create({
         data: {
           ...pvData,
           poNum: tidyPoNum(pvData.poNum),
-          procurementId: linkedId,
+          procurementId: link.procurementId,
+          recurringPaymentPeriodId: link.recurringPaymentPeriodId,
           invoices: {
             create: invoices.map((invoice) => ({
               comments: invoice.comments,
@@ -326,7 +341,7 @@ export const pvRouter = router({
       );
       // Left out, the PO number stays as it is.
       const poNum = pvUpdateData.poNum === undefined ? existing.poNum : tidyPoNum(pvUpdateData.poNum);
-      const procurementId = await pvProcurementId(ctx.prisma, poNum, existing.procurementId);
+      const link = await resolvePvLink(ctx.prisma, poNum, existing);
 
       // Use transaction to handle nested updates atomically
       await ctx.prisma.$transaction(async (tx) => {
@@ -341,7 +356,8 @@ export const pvRouter = router({
           data: {
             ...pvUpdateData,
             poNum,
-            procurementId,
+            procurementId: link.procurementId,
+            recurringPaymentPeriodId: link.recurringPaymentPeriodId,
             invoices: {
               create: invoices.map((invoice) => ({
                 comments: invoice.comments,
@@ -810,20 +826,25 @@ export const pvRouter = router({
       });
     }),
 
-  // A procurement PV's reference documents, in print order (invoices, PO,
-  // signed CEA, asset creation, Bandeyri GSR approval, price evaluation,
-  // GSR), limited to what the user may read. Null for a PV outside a
-  // procurement, or one with attachments of its own.
+  // A procurement or recurring payment PV's reference documents, in print
+  // order, limited to what the user may read (server/lib/procurement.ts
+  // pvBundleDocs). Null for a PV in neither, or one with attachments of its own.
   referenceDocs: permissionProcedure("pv:read")
     .input(getPvByNumSchema)
     .query(async ({ ctx, input }) => {
       const pv = await ctx.prisma.pV.findUnique({
         where: { pvNum: input.pvNum },
-        select: { id: true, procurementId: true },
+        select: { id: true, procurementId: true, recurringPaymentPeriodId: true },
       });
       if (!pv) throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
       return pvBundleDocs(ctx.prisma, ctx.session, pv);
     }),
+
+  // What a new PV takes from a recurring payment period: its PV template,
+  // PO number, notes and invoice lines. Null until the payment is requested.
+  recurringPrefill: permissionProcedure("pv:create")
+    .input(pvRecurringPrefillSchema)
+    .query(({ ctx, input }) => pvRecurringPrefill(ctx.prisma, input.periodId)),
 
   // What a new PV takes from a received PO's procurement forms (vendor, GL,
   // total, invoice lines…). Null before the PO is received: the same point
@@ -873,8 +894,8 @@ export const pvRouter = router({
             : Promise.resolve(null),
         ]);
 
-      // A procurement's PV prints with that purchase's documents after it,
-      // unless it has attachments of its own.
+      // A procurement's or recurring payment's PV prints with its documents
+      // after it, unless it has attachments of its own.
       const bundle = await pvBundleDocs(ctx.prisma, ctx.session, pv);
 
       return {

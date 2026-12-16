@@ -18,7 +18,7 @@ import {
 } from "@/components/pv/PvInputField";
 import { ExchangeRates, Staff } from "@/types";
 import { Currencies, CurrencyFullNames } from "@/lib/constants/currencies";
-import { useTRPC } from "@/lib/trpc";
+import { useTRPC, useTRPCClient } from "@/lib/trpc";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import {
@@ -41,6 +41,8 @@ interface PvFormProps {
   procurementId?: string;
   /** From a payment request: fills a new PV's PO number and vendor. */
   prefill?: { poNum?: string; vendor?: string };
+  /** From a recurring payment's payment request: the new PV pays that period. */
+  recurringPeriodId?: string;
 }
 
 // "USD · US Dollar" — the code, with the full name muted beside it.
@@ -53,6 +55,12 @@ const currencyOptions = [...Currencies].sort().map((code) => ({
 // Said when the PV's PO number put it in a procurement it wasn't in.
 const joinedNote = (procurement: { id: string; title: string } | null, before: string | null | undefined) =>
   procurement && procurement.id !== before ? ` Its PO number added it to procurement “${procurement.title}”.` : "";
+
+// Likewise for a recurring payment.
+const joinedRecurringNote = (
+  period: { id: string; recurringPayment: { name: string } } | null,
+  before: string | null | undefined,
+) => (period && period.id !== before ? ` Its PO number added it to recurring payment “${period.recurringPayment.name}”.` : "");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function usePvForm(pv?: any) {
@@ -184,7 +192,7 @@ function usePvForm(pv?: any) {
   return useForm<z.infer<typeof PvSchema>>(formConfig)
 }
 
-const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
+const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPeriodId }) => {
   const router = useRouter();
   // Attachment perms are independent of the PV's workflow status now.
   // Server enforces the same; this just keeps the UI in sync.
@@ -201,6 +209,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
 
   const { toast } = useToast();
   const trpc = useTRPC();
+  const trpcClient = useTRPCClient();
 
   // Fetch staff list
   const { data: staffData } = useQuery(trpc.staff.list.queryOptions());
@@ -437,11 +446,13 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
     // eslint-disable-next-line react-hooks/refs
     trpc.pv.create.mutationOptions({
       onSuccess: async (data) => {
-        // A PV that joins a procurement clears its payment request.
-        if (data.procurement) {
+        // A PV that joins a procurement or recurring payment clears its
+        // payment request.
+        if (data.procurement || data.recurringPaymentPeriod) {
           queryClient.invalidateQueries({ queryKey: trpc.approvals.pendingCount.queryKey() });
           queryClient.invalidateQueries({ queryKey: trpc.approvals.pending.queryKey() });
           queryClient.invalidateQueries({ queryKey: trpc.procurement.pathKey() });
+          queryClient.invalidateQueries({ queryKey: trpc.recurringPayment.pathKey() });
         }
         // Flush any queued reference docs against the new PV id. We toast
         // success even if some uploads fail — the PV itself was created;
@@ -451,7 +462,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
         }
         toast({
           title: "Success",
-          description: `Successfully created a new PV!${joinedNote(data.procurement, procurementId)}`,
+          description: `Successfully created a new PV!${joinedNote(data.procurement, procurementId)}${joinedRecurringNote(data.recurringPaymentPeriod, recurringPeriodId)}`,
         });
         setSubmitBtnState(true);
         router.push(`/pv/${encodeURIComponent(data.pvNum)}`);
@@ -591,6 +602,72 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
     }
   };
 
+  // From a recurring payment's request: its PV template first, then the
+  // period's PO number, notes (also each line's comments) and invoice
+  // numbers. Applied once.
+  const { data: fromRecurring } = useQuery({
+    ...trpc.pv.recurringPrefill.queryOptions({ periodId: recurringPeriodId ?? "-" }),
+    enabled: Boolean(recurringPeriodId) && !pv,
+  });
+  const appliedRecurringRef = useRef(false);
+  useEffect(() => {
+    if (pv || !fromRecurring || appliedRecurringRef.current) return;
+    // The template's signatories are matched against the staff list.
+    if (fromRecurring.template && !staffData) return;
+    appliedRecurringRef.current = true;
+    const fillPeriod = () => {
+      setValue("poNum", fromRecurring.poNum ?? "");
+      setValue("notes", fromRecurring.notes);
+      const lines = getValue("invoiceDetails");
+      const blank =
+        lines.length === 1 &&
+        !lines[0].comments &&
+        !lines[0].invoiceNumber &&
+        !Number(lines[0].invoiceTotal) &&
+        lines[0].glDetails.every((g) => !Number(g.code) && !Number(g.amount));
+      if (blank) {
+        setValue(
+          "invoiceDetails",
+          fromRecurring.invoices.map((inv) => ({
+            comments: inv.comments,
+            documentNumber: "",
+            invoiceNumber: inv.invoiceNumber ?? "",
+            invoiceDate: new Date(),
+            invoiceTotal: 0,
+            glDetails: [{ code: 0, fund: "C-GOM", amount: 0 }],
+          })),
+        );
+        return;
+      }
+      // The template's lines keep their amounts and GL; they take the
+      // period's comments and any invoice number not already set.
+      setValue(
+        "invoiceDetails",
+        lines.map((line, i) => ({
+          ...line,
+          comments: fromRecurring.notes,
+          invoiceNumber: line.invoiceNumber || fromRecurring.invoices[i]?.invoiceNumber || "",
+        })),
+      );
+    };
+    const template = fromRecurring.template;
+    if (!template) return fillPeriod();
+    // Through the raw client, as TemplatePicker does: the JSON `values`
+    // type is too deep for inference.
+    void (async () => {
+      try {
+        const result = (await trpcClient.templates.getById.query({ id: template.id })) as unknown;
+        const tpl = result as { id: string; name: string; values: TemplateValues };
+        applyTemplate(tpl.values, { id: tpl.id, name: tpl.name });
+      } catch (err) {
+        toast({ title: "Could not apply the PV template", description: err instanceof Error ? err.message : "Unknown error" });
+      }
+      fillPeriod();
+    })();
+    // applyTemplate is recreated each render; the ref keeps this to one run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pv, fromRecurring, staffData, getValue, setValue, trpcClient, toast]);
+
   // Build the save-template payload from the current form. "Every
   // non-empty field minus pvNum" — empty strings, null, undefined, and
   // invoice rows that look like the empty-default are filtered out.
@@ -709,7 +786,11 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
 
     if (!pv) {
       // Create new PV
-      createMutation.mutate({ ...transformedData, procurementId: procurementId ?? null });
+      createMutation.mutate({
+        ...transformedData,
+        procurementId: procurementId ?? null,
+        recurringPaymentPeriodId: recurringPeriodId ?? null,
+      });
     } else {
       // Update existing PV
       updateMutation.mutate(transformedData);
@@ -778,7 +859,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill }) => {
               control={control}
               name={"poNum"}
               label="PO Number"
-              description="The PV is added to the procurement with this PO number."
+              description="The PV is added to the procurement or recurring payment with this PO number."
             />
             <PVDropDownField
               control={control}

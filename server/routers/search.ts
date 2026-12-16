@@ -21,6 +21,7 @@ import {
 import { pvTotal } from "@/utils/currency";
 import { MONTH_NAMES, returnTitle } from "@/lib/fiyes";
 import { stockNameKey } from "../lib/stock";
+import { FREQUENCY_LABEL, periodHref, periodLabel } from "@/lib/recurring-payment";
 
 type Args = { db: PrismaClient; q: string; take: number; limit: number };
 
@@ -475,6 +476,54 @@ async function searchProcurement({ db, q, take, limit }: Args) {
   };
 }
 
+async function searchRecurringPayment({ db, q, take, limit }: Args) {
+  // Numbers are the period payments' PO and receiving document; names are
+  // the recurring payments'.
+  const [periods, rows] = await Promise.all([
+    db.recurringPaymentPeriod.findMany({
+      where: { OR: [{ poNum: exactly(q) }, { poReceivingDocNum: exactly(q) }] },
+      select: {
+        id: true,
+        periodStart: true,
+        poNum: true,
+        createdAt: true,
+        recurringPayment: { select: { id: true, name: true, frequency: true } },
+      },
+      take: 1,
+    }),
+    db.recurringPayment.findMany({
+      where: { name: containsCi(q) },
+      select: { id: true, name: true, frequency: true, active: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      take,
+    }),
+  ]);
+  const exact = periods.map((p) => ({
+    id: `period:${p.id}`,
+    href: periodHref(p.recurringPayment.id, p.recurringPayment.frequency, p.periodStart),
+    num: p.poNum ? `PO ${p.poNum}` : null,
+    title: `${p.recurringPayment.name} · ${periodLabel(p.recurringPayment.frequency, p.periodStart)}`,
+    subtitle: FREQUENCY_LABEL[p.recurringPayment.frequency],
+    note: null,
+    createdAt: p.createdAt,
+  }));
+  const named = rows.map((r) => ({
+    id: r.id,
+    href: `/recurring-payment/${enc(r.id)}`,
+    num: null,
+    title: r.name,
+    subtitle: r.active ? FREQUENCY_LABEL[r.frequency] : `${FREQUENCY_LABEL[r.frequency]} · stopped`,
+    note: null,
+    createdAt: r.createdAt,
+  }));
+  const { items, hasMore } = rankHits(exact, named, limit, (r) => [r.createdAt]);
+  return {
+    module: "recurringPayment" as const,
+    hasMore,
+    items: items.map(({ createdAt, ...hit }) => ({ ...hit, date: isoDate(createdAt) })),
+  };
+}
+
 async function searchStock({ db, q, take, limit }: Args) {
   const select = { id: true, name: true, quantity: true, reorderLevel: true, updatedAt: true } as const;
   const [exact, rows] = await Promise.all([
@@ -620,6 +669,7 @@ const SEARCHERS = {
   assetcreation: searchAssetCreation,
   asset: searchAsset,
   procurement: searchProcurement,
+  recurringPayment: searchRecurringPayment,
   cea: searchCea,
   fiyes: searchFiyes,
   stock: searchStock,

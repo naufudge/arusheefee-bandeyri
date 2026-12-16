@@ -19,6 +19,14 @@ export const caseVariants = (q: string) =>
  */
 export const exactly = (q: string) => ({ in: caseVariants(q) });
 
+/**
+ * Whole-value match ignoring case (e.g. a name that must be unique in any
+ * case). Prisma runs `mode: "insensitive"` equals as ILIKE, so the wildcards
+ * are escaped, as in containsCi.
+ */
+export const equalsCi = (q: string) =>
+  ({ equals: q.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" }) as const;
+
 const lower = (s: string | null | undefined) => (s ?? "").toLowerCase();
 
 type Candidate = [label: string, value: string | null | undefined];

@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { createPvSchema, type CreatePvInput } from "@/server/schemas/pv.schema";
-import { pvProcurementId } from "@/server/lib/procurement";
+import { resolvePvLink } from "@/server/lib/procurement";
 import {
   glAccountIdsByCode,
   unknownGlCodesMessage,
@@ -709,14 +709,19 @@ export async function POST(request: NextRequest) {
         const data = entry.data;
         await prisma.$transaction(async (tx) => {
           const prior = exists
-            ? await tx.pV.delete({ where: { pvNum: entry.num }, select: { procurementId: true } })
+            ? await tx.pV.delete({
+                where: { pvNum: entry.num },
+                select: { procurementId: true, recurringPaymentPeriodId: true },
+              })
             : null;
-          // A replaced PV keeps its procurement; a PO number that matches one puts it there.
-          const procurementId = await pvProcurementId(tx, data.poNum, prior?.procurementId);
+          // A replaced PV keeps its procurement or recurring payment; a PO
+          // number that matches one puts it there.
+          const link = await resolvePvLink(tx, data.poNum, prior ?? {});
           await tx.pV.create({
             data: {
               pvNum: data.pvNum,
-              procurementId,
+              procurementId: link.procurementId,
+              recurringPaymentPeriodId: link.recurringPaymentPeriodId,
               businessArea: data.businessArea,
               agency: data.agency,
               vendor: data.vendor,

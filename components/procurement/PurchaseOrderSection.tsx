@@ -1,16 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { format } from "date-fns";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Circle, FileCheck2, Hash, PackageCheck, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import { ReceivePurchaseOrderDialog } from "./ReceivePurchaseOrderDialog";
 import { StageActivity } from "./StageActivity";
+import { PoNumberDialog, ReasonDialog, linkedPvsNote } from "./po-dialogs";
 import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
 import { PO_FILE_TYPES, receivedPerLine } from "@/lib/procurement";
@@ -66,7 +65,7 @@ export function PurchaseOrderSection({
         <PoStatePill state={received ? "received" : p.poNum ? "awaiting" : "none"} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {canManage && !received && (
-            <PoNumberDialog
+            <ProcurementPoNumberDialog
               procurementId={p.id}
               poNum={p.poNum}
               trigger={
@@ -254,84 +253,35 @@ function StockLines({ p }: { p: ProcurementSummary }) {
   );
 }
 
-// "2 PVs with PO 1506260014 were added."
-const linkedNote = (count: number, po: string) =>
-  count > 0 ? `${count} PV${count === 1 ? "" : "s"} with PO ${po} ${count === 1 ? "was" : "were"} added.` : undefined;
-
 /** Sets, changes or (left blank) removes the PO number. */
-function PoNumberDialog({ procurementId, poNum, trigger }: { procurementId: string; poNum: string | null; trigger: React.ReactNode }) {
+function ProcurementPoNumberDialog({ procurementId, poNum, trigger }: { procurementId: string; poNum: string | null; trigger: React.ReactNode }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState("");
-
-  const mutation = useMutation(
-    trpc.procurement.setPurchaseOrder.mutationOptions({
-      onSuccess: ({ linkedPvs }, vars) => {
-        toast({ title: vars.poNum ? "PO number saved" : "PO number removed", description: linkedNote(linkedPvs, vars.poNum ?? "") });
-        queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: procurementId }) });
-        queryClient.invalidateQueries({ queryKey: trpc.procurement.list.queryKey() });
-        // PVs that joined by PO number change their own pages too.
-        if (linkedPvs > 0) queryClient.invalidateQueries({ queryKey: trpc.pv.pathKey() });
-        setOpen(false);
-      },
-      onError: (err) => toast({ title: "Could not save the PO number", description: err.message }),
-    }),
-  );
-
+  const mutation = useMutation(trpc.procurement.setPurchaseOrder.mutationOptions());
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setValue(poNum ?? "");
-        setOpen(next);
-      }}
-    >
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-w-md gap-0 p-0 sm:rounded-md">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            mutation.mutate({ id: procurementId, poNum: value.trim() || null });
-          }}
-        >
-          <div className="border-b px-6 py-5">
-            <div className={LABEL}>Purchase order</div>
-            <DialogTitle className="mt-1 text-xl font-semibold tracking-tight">{poNum ? "Change PO number" : "Set PO number"}</DialogTitle>
-            <DialogDescription className="mt-1 text-sm text-muted-foreground">
-              PVs with this PO number are added to the procurement.{poNum ? " Leave it blank to remove it." : ""}
-            </DialogDescription>
-          </div>
-          <div className="px-6 py-5">
-            <label className="grid gap-1.5">
-              <span className={LABEL}>PO number</span>
-              <Input
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                placeholder="e.g. 1506260014"
-                maxLength={50}
-                autoComplete="off"
-                autoFocus
-                className="h-9 font-mono"
-              />
-            </label>
-          </div>
-          <div className="flex items-center justify-end gap-3 border-t bg-muted/30 px-6 py-4">
-            <button type="button" onClick={() => setOpen(false)} className="text-sm font-medium text-muted-foreground transition hover:text-foreground">
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={mutation.isPending || (!value.trim() && !poNum)}
-              className="inline-flex h-9 items-center rounded-md bg-foreground px-4 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {mutation.isPending ? "Saving…" : value.trim() ? "Save PO number" : "Remove PO number"}
-            </button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <PoNumberDialog
+      poNum={poNum}
+      trigger={trigger}
+      description="PVs with this PO number are added to the procurement."
+      pending={mutation.isPending}
+      onSave={(po, done) =>
+        mutation.mutate(
+          { id: procurementId, poNum: po },
+          {
+            onSuccess: ({ linkedPvs }) => {
+              toast({ title: po ? "PO number saved" : "PO number removed", description: linkedPvsNote(linkedPvs, po ?? "") });
+              queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: procurementId }) });
+              queryClient.invalidateQueries({ queryKey: trpc.procurement.list.queryKey() });
+              // PVs that joined by PO number change their own pages too.
+              if (linkedPvs > 0) queryClient.invalidateQueries({ queryKey: trpc.pv.pathKey() });
+              done();
+            },
+            onError: (err) => toast({ title: "Could not save the PO number", description: err.message }),
+          },
+        )
+      }
+    />
   );
 }
 
@@ -340,77 +290,35 @@ function UndoReceiptDialog({ procurementId, isStock, trigger }: { procurementId:
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-
-  const mutation = useMutation(
-    trpc.procurement.undoReceive.mutationOptions({
-      onSuccess: () => {
-        toast({ title: "Receipt undone", description: "The payment request is withdrawn." });
-        queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: procurementId }) });
-        queryClient.invalidateQueries({ queryKey: trpc.procurement.list.queryKey() });
-        queryClient.invalidateQueries({ queryKey: trpc.stock.list.queryKey() });
-        queryClient.invalidateQueries({ queryKey: trpc.stock.options.queryKey() });
-        queryClient.invalidateQueries({ queryKey: trpc.approvals.pendingCount.queryKey() });
-        queryClient.invalidateQueries({ queryKey: trpc.approvals.pending.queryKey() });
-        setOpen(false);
-      },
-      onError: (err) => toast({ title: "Could not undo the receipt", description: err.message }),
-    }),
-  );
-
+  const mutation = useMutation(trpc.procurement.undoReceive.mutationOptions());
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setReason("");
-        setOpen(next);
-      }}
-    >
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-w-md gap-0 p-0 sm:rounded-md">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!reason.trim()) return toast({ title: "Give a reason" });
-            mutation.mutate({ id: procurementId, reason: reason.trim() });
-          }}
-        >
-          <div className="border-b px-6 py-5">
-            <div className={LABEL}>Purchase order</div>
-            <DialogTitle className="mt-1 text-xl font-semibold tracking-tight">Undo receipt</DialogTitle>
-            <DialogDescription className="mt-1 text-sm text-muted-foreground">
-              The PO goes back to awaiting delivery and its payment request is withdrawn.
-              {isStock ? " What it received into stock is taken back out." : ""}
-            </DialogDescription>
-          </div>
-          <div className="px-6 py-5">
-            <label className="grid gap-1.5">
-              <span className={LABEL}>Reason</span>
-              <textarea
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                rows={3}
-                maxLength={500}
-                placeholder="e.g. Wrong receiving document number"
-                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              />
-            </label>
-          </div>
-          <div className="flex items-center justify-end gap-3 border-t bg-muted/30 px-6 py-4">
-            <button type="button" onClick={() => setOpen(false)} className="text-sm font-medium text-muted-foreground transition hover:text-foreground">
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={mutation.isPending}
-              className="inline-flex h-9 items-center rounded-md bg-foreground px-4 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {mutation.isPending ? "Undoing…" : "Undo receipt"}
-            </button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <ReasonDialog
+      eyebrow="Purchase order"
+      title="Undo receipt"
+      description={`The PO goes back to awaiting delivery and its payment request is withdrawn.${isStock ? " What it received into stock is taken back out." : ""}`}
+      placeholder="e.g. Wrong receiving document number"
+      confirmLabel="Undo receipt"
+      busyLabel="Undoing…"
+      pending={mutation.isPending}
+      trigger={trigger}
+      onConfirm={(reason, done) =>
+        mutation.mutate(
+          { id: procurementId, reason },
+          {
+            onSuccess: () => {
+              toast({ title: "Receipt undone", description: "The payment request is withdrawn." });
+              queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: procurementId }) });
+              queryClient.invalidateQueries({ queryKey: trpc.procurement.list.queryKey() });
+              queryClient.invalidateQueries({ queryKey: trpc.stock.list.queryKey() });
+              queryClient.invalidateQueries({ queryKey: trpc.stock.options.queryKey() });
+              queryClient.invalidateQueries({ queryKey: trpc.approvals.pendingCount.queryKey() });
+              queryClient.invalidateQueries({ queryKey: trpc.approvals.pending.queryKey() });
+              done();
+            },
+            onError: (err) => toast({ title: "Could not undo the receipt", description: err.message }),
+          },
+        )
+      }
+    />
   );
 }

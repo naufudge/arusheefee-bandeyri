@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { hasPermission, type Permission } from "@/lib/permissions";
 import { detectPdfImage } from "@/lib/image-check";
 import { BANDEYRI_GSR_FILE_TYPE, CEA_SIGNED_FILE_TYPE, PO_FILE_TYPES } from "@/lib/procurement";
+import { PERIOD_FILE_TYPES, RECURRING_FILE_TYPES } from "@/lib/recurring-payment";
+import { PeriodFileRefusal, agreementFileRemoved, periodFileAdded, periodFileRemoved } from "./recurring-payment";
 
 // Who may read, upload and delete each reference type's attachments
 // (app/api/attachment). Types not listed (signatures, …) have their own
@@ -27,18 +29,29 @@ const PO_TYPES = new Set<string>([PO_FILE_TYPES.po, PO_FILE_TYPES.invoice]);
 // Files whose first upload completes a stage and whose last removal undoes it:
 // a CEA's final signed copy, and a procurement's Bandeyri GSR approval.
 const STAGE_TYPES = new Set<string>([CEA_SIGNED_FILE_TYPE, BANDEYRI_GSR_FILE_TYPE]);
+// A recurring payment period's invoice, memo and PO: they move its payment
+// request (no PO: requested once the required ones are in) and are fixed
+// once it's received or paid.
+const PERIOD_TYPES = new Set<string>(PERIOD_FILE_TYPES);
 
 export const isKnownAttachmentType = (type: string) =>
-  GENERIC_TYPES.has(type) || PO_TYPES.has(type) || STAGE_TYPES.has(type);
+  GENERIC_TYPES.has(type) ||
+  PO_TYPES.has(type) ||
+  STAGE_TYPES.has(type) ||
+  PERIOD_TYPES.has(type) ||
+  type === RECURRING_FILE_TYPES.agreement;
 
 /** PO files: kept once the PO is received (the delete route checks). */
 export const isPoFileType = (type: string) => PO_TYPES.has(type);
 
 /** Stage files: their add and remove move the record's stage (see below). */
-export const isStageFileType = (type: string) => STAGE_TYPES.has(type);
+// The agreement is one too: removing the last one clears its end date.
+export const isStageFileType = (type: string) =>
+  STAGE_TYPES.has(type) || PERIOD_TYPES.has(type) || type === RECURRING_FILE_TYPES.agreement;
 
 /** Checked strictly: PDF or image only, size-capped, listed per record. */
-export const isStrictFileType = (type: string) => PO_TYPES.has(type) || STAGE_TYPES.has(type);
+export const isStrictFileType = (type: string) =>
+  PO_TYPES.has(type) || STAGE_TYPES.has(type) || PERIOD_TYPES.has(type) || type === RECURRING_FILE_TYPES.agreement;
 
 export const STRICT_FILE_MAX_BYTES = 20 * 1024 * 1024;
 
@@ -47,7 +60,8 @@ const missing = (perm: Permission): Refusal => ({ status: 403, error: `Missing p
 /**
  * Checks the session may act on a type's attachments for a record. Null
  * when allowed. The record must exist. Budget staff may read a procurement's
- * files once its PO is received (they work from the invoice).
+ * (or a recurring payment's) files once its payment request is raised (they
+ * work from the invoice).
  */
 export async function checkAttachmentAccess(
   session: Session,
@@ -59,8 +73,44 @@ export async function checkAttachmentAccess(
     const perm = GENERIC[action];
     return hasPermission(session, perm) ? null : missing(perm);
   }
-  if (!PO_TYPES.has(type) && !STAGE_TYPES.has(type)) return { status: 400, error: "Unsupported referenceType" };
+  if (!isKnownAttachmentType(type)) return { status: 400, error: "Unsupported referenceType" };
   if (!referenceId) return { status: 400, error: "referenceId is required" };
+
+  if (type === RECURRING_FILE_TYPES.agreement) {
+    const rp = await prisma.recurringPayment.findUnique({ where: { id: referenceId }, select: { id: true } });
+    if (!rp) return { status: 404, error: "Recurring payment not found" };
+    if (action === "read") {
+      if (hasPermission(session, "recurringpayment:read")) return null;
+      // It's in the documents of a requested payment's PV.
+      if (hasPermission(session, "pv:create")) {
+        const requested = await prisma.recurringPaymentPeriod.count({
+          where: { recurringPaymentId: referenceId, paymentRequestedAt: { not: null } },
+        });
+        if (requested > 0) return null;
+      }
+      return missing("recurringpayment:read");
+    }
+    return hasPermission(session, "recurringpayment:update") ? null : missing("recurringpayment:update");
+  }
+
+  if (PERIOD_TYPES.has(type)) {
+    const period = await prisma.recurringPaymentPeriod.findUnique({
+      where: { id: referenceId },
+      select: { poRequired: true, paymentRequestedAt: true },
+    });
+    if (!period) return { status: 404, error: "Payment not found" };
+    if (action === "read") {
+      if (hasPermission(session, "recurringpayment:read")) return null;
+      if (period.paymentRequestedAt && hasPermission(session, "pv:create")) return null;
+      return missing("recurringpayment:read");
+    }
+    if (type === RECURRING_FILE_TYPES.po) {
+      if (!hasPermission(session, "recurringpayment:purchase_order")) return missing("recurringpayment:purchase_order");
+      if (action === "upload" && !period.poRequired) return { status: 409, error: "This payment doesn't need a PO." };
+      return null;
+    }
+    return hasPermission(session, "recurringpayment:update") ? null : missing("recurringpayment:update");
+  }
 
   if (type === CEA_SIGNED_FILE_TYPE) {
     const cea = await prisma.capitalExpenditure.findUnique({ where: { id: referenceId }, select: { status: true } });
@@ -92,6 +142,15 @@ export class StageFileRefusal extends Error {
   }
 }
 
+async function asStageRefusal(run: () => Promise<void>) {
+  try {
+    await run();
+  } catch (e) {
+    if (e instanceof PeriodFileRefusal) throw new StageFileRefusal({ status: e.status, error: e.message });
+    throw e;
+  }
+}
+
 /**
  * In the upload's transaction, after the row is created: locks the record,
  * re-checks it can take the file, and with the first file completes the stage
@@ -105,6 +164,8 @@ export async function stageFileAdded(
   actorId: string,
   label: string,
 ) {
+  if (PERIOD_TYPES.has(type)) return asStageRefusal(() => periodFileAdded(tx, type, referenceId, actorId, label));
+  if (type === RECURRING_FILE_TYPES.agreement) return;
   const now = new Date();
   if (type === CEA_SIGNED_FILE_TYPE) {
     // Unconditional, so it always locks; then the status is current.
@@ -150,6 +211,8 @@ export async function stageFileRemoved(
   actorId: string,
   label: string,
 ) {
+  if (PERIOD_TYPES.has(type)) return asStageRefusal(() => periodFileRemoved(tx, referenceId, actorId, label));
+  if (type === RECURRING_FILE_TYPES.agreement) return agreementFileRemoved(tx, referenceId);
   const now = new Date();
   if (type === CEA_SIGNED_FILE_TYPE) {
     await tx.capitalExpenditure.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });

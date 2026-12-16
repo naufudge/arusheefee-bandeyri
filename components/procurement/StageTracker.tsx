@@ -26,14 +26,16 @@ const COLS: Record<number, string> = {
   8: "sm:grid-cols-8",
 };
 
-const shownStages = (progress: ProcurementProgress): ProcurementStage[] =>
-  progress.stageKeys.map((key) => PROCUREMENT_STAGES.find((s) => s.key === key)!);
+/** One step of a tracker: a procurement stage or a recurring payment stage. */
+export type TrackerStep = { key: string; label: string; state: StageState };
 
-/**
- * The procurement's stages as a stepper: filled when done, amber while in
- * progress, dashed when not started. `compact` is the register's dot row;
- * the full version names each stage and what's in it.
- */
+const procurementSteps = (progress: ProcurementProgress): TrackerStep[] =>
+  progress.stageKeys.map((key) => {
+    const stage: ProcurementStage = PROCUREMENT_STAGES.find((s) => s.key === key)!;
+    return { key, label: stage.label, state: progress.stages[key] };
+  });
+
+/** The procurement's stages as a stepper (see StepTracker). */
 export function StageTracker({
   progress,
   detail,
@@ -44,20 +46,41 @@ export function StageTracker({
   detail?: Partial<Record<ProcurementStageKey, React.ReactNode>>;
   compact?: boolean;
 }) {
-  const stages = shownStages(progress);
+  return (
+    <StepTracker steps={procurementSteps(progress)} label={procurementStatusLabel(progress)} detail={detail} compact={compact} />
+  );
+}
+
+/**
+ * Stages as a stepper: filled when done, amber while in progress, dashed
+ * when not started. `compact` is a register's dot row; the full version
+ * names each stage and what's in it.
+ */
+export function StepTracker({
+  steps: stages,
+  label,
+  detail,
+  compact,
+}: {
+  steps: TrackerStep[];
+  /** The overall status, for screen readers on the dot row. */
+  label: string;
+  detail?: Partial<Record<string, React.ReactNode>>;
+  compact?: boolean;
+}) {
 
   if (compact) {
     return (
-      <div className="flex items-center" aria-label={procurementStatusLabel(progress)}>
+      <div className="flex items-center" aria-label={label}>
         {stages.map((stage, i) => {
-          const state = progress.stages[stage.key];
+          const state = stage.state;
           return (
             <React.Fragment key={stage.key}>
               {i > 0 && (
                 <span
                   className={cn(
                     "h-px w-3 sm:w-5",
-                    progress.stages[stages[i - 1].key] === "done" ? "bg-foreground/60" : "bg-border",
+                    stages[i - 1].state === "done" ? "bg-foreground/60" : "bg-border",
                   )}
                 />
               )}
@@ -80,8 +103,8 @@ export function StageTracker({
   return (
     <ol className={cn("grid grid-cols-2 gap-x-4 gap-y-5 sm:gap-0", COLS[stages.length])}>
       {stages.map((stage, i) => {
-        const state = progress.stages[stage.key];
-        const prevDone = i > 0 && progress.stages[stages[i - 1].key] === "done";
+        const state = stage.state;
+        const prevDone = i > 0 && stages[i - 1].state === "done";
         return (
           <li key={stage.key} className="relative flex flex-col items-start sm:items-center sm:text-center">
             {/* Connector to the previous stage (desktop only). */}
@@ -118,13 +141,19 @@ export function StageTracker({
 
 /** "Completed" (emerald), "Ongoing · Payment" (amber) or "Not started". */
 export function ProcurementStatusPill({ progress }: { progress: ProcurementProgress }) {
-  const label = procurementStatusLabel(progress);
-  const tone = progress.completed
+  return (
+    <ProgressPill label={procurementStatusLabel(progress)} completed={progress.completed} started={Boolean(progress.currentStage)} />
+  );
+}
+
+/** A status pill: emerald when completed, amber once started, else muted. */
+export function ProgressPill({ label, completed, started }: { label: string; completed: boolean; started: boolean }) {
+  const tone = completed
     ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
-    : progress.currentStage
+    : started
       ? "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
       : "bg-muted text-muted-foreground";
-  const dot = progress.completed ? "bg-emerald-500" : progress.currentStage ? "bg-amber-500" : "bg-muted-foreground/60";
+  const dot = completed ? "bg-emerald-500" : started ? "bg-amber-500" : "bg-muted-foreground/60";
   return (
     <span
       className={cn(

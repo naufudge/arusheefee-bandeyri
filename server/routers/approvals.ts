@@ -7,6 +7,8 @@ import { computeComparison } from "@/lib/price-eval";
 import { formNumRange } from "@/lib/asset-creation";
 import { hasPermission } from "@/lib/permissions";
 import { PO_FILE_TYPES } from "@/lib/procurement";
+import { openRecurringRequestWhere } from "../lib/recurring-payment";
+import { RECURRING_FILE_TYPES, periodHref, periodLabel } from "@/lib/recurring-payment";
 
 // The "did the user act on this" history filter — explicitly excludes
 // preparer / edit events (SENT_FOR_VERIFICATION, CALLED_BACK,
@@ -138,10 +140,21 @@ function derivePcRole(row: {
 }
 
 /**
- * Received POs waiting for a PV, oldest first: what Budget staff need to raise
- * it (PO number, vendor, receipt, invoices). The caller checks pv:create.
+ * Payment requests waiting for a PV, oldest first: received procurement POs
+ * and requested recurring payments, with what Budget staff need to raise it
+ * (PO number, vendor, receipt, invoices). The caller checks pv:create.
  */
 async function pendingPaymentRequests(db: PrismaClient) {
+  const [procurements, recurring] = await Promise.all([
+    pendingProcurementRequests(db),
+    pendingRecurringRequests(db),
+  ]);
+  return [...procurements, ...recurring].sort(
+    (a, b) => new Date(a.requestedAt ?? 0).getTime() - new Date(b.requestedAt ?? 0).getTime(),
+  );
+}
+
+async function pendingProcurementRequests(db: PrismaClient) {
   const rows = await db.procurement.findMany({
     where: openPaymentRequestWhere,
     select: {
@@ -167,14 +180,66 @@ async function pendingPaymentRequests(db: PrismaClient) {
   });
   return rows.map((r) => {
     const pe = r.priceEvaluation;
+    const vendor = pe?.vendors.find((v) => v.position === pe.selectedVendor)?.name ?? null;
     return {
+      kind: "procurement" as const,
       id: r.id,
       title: r.title,
+      href: `/procurement/${r.id}`,
+      // The PO number joins the PV to the procurement when it's saved.
+      createPvHref: `/create?${new URLSearchParams({ po: r.poNum ?? "", ...(vendor ? { vendor } : {}) }).toString()}`,
       poNum: r.poNum,
+      requestedAt: r.poReceivedAt,
       receivedAt: r.poReceivedAt,
       receivingDocNum: r.poReceivingDocNum,
       receivedBy: r.approvalEvents[0]?.actor.name ?? null,
-      vendor: pe?.vendors.find((v) => v.position === pe.selectedVendor)?.name ?? null,
+      vendor,
+      invoices: invoices
+        .filter((i) => i.reference_id === r.id)
+        .map((i) => ({ id: i.id, name: i.originalName ?? i.description })),
+    };
+  });
+}
+
+async function pendingRecurringRequests(db: PrismaClient) {
+  const rows = await db.recurringPaymentPeriod.findMany({
+    where: openRecurringRequestWhere,
+    select: {
+      id: true,
+      periodStart: true,
+      poNum: true,
+      poReceivedAt: true,
+      poReceivingDocNum: true,
+      paymentRequestedAt: true,
+      recurringPayment: { select: { id: true, name: true, frequency: true } },
+      approvalEvents: {
+        where: { kind: { in: ["PO_RECEIVED", "PAYMENT_REQUESTED"] } },
+        select: { actor: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+      },
+    },
+    orderBy: { paymentRequestedAt: "asc" },
+  });
+  const invoices = await db.attachment.findMany({
+    where: { reference_type: RECURRING_FILE_TYPES.invoice, reference_id: { in: rows.map((r) => r.id) } },
+    select: { id: true, reference_id: true, originalName: true, description: true },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((r) => {
+    const rp = r.recurringPayment;
+    return {
+      kind: "recurring" as const,
+      id: r.id,
+      title: `${rp.name} · ${periodLabel(rp.frequency, r.periodStart)}`,
+      href: periodHref(rp.id, rp.frequency, r.periodStart),
+      createPvHref: `/create?${new URLSearchParams({ recurringPeriodId: r.id }).toString()}`,
+      poNum: r.poNum,
+      requestedAt: r.paymentRequestedAt,
+      receivedAt: r.poReceivedAt,
+      receivingDocNum: r.poReceivingDocNum,
+      receivedBy: r.approvalEvents[0]?.actor.name ?? null,
+      vendor: null,
       invoices: invoices
         .filter((i) => i.reference_id === r.id)
         .map((i) => ({ id: i.id, name: i.originalName ?? i.description })),
@@ -198,6 +263,9 @@ export const approvalsRouter = router({
       // Payment requests go to everyone who can raise a PV, not one assignee.
       hasPermission(ctx.session, "pv:create")
         ? ctx.prisma.procurement.count({ where: openPaymentRequestWhere })
+        : 0,
+      hasPermission(ctx.session, "pv:create")
+        ? ctx.prisma.recurringPaymentPeriod.count({ where: openRecurringRequestWhere })
         : 0,
     ]);
     return counts.reduce((sum, n) => sum + n, 0);
@@ -447,6 +515,14 @@ export const approvalsRouter = router({
           },
           procurement: {
             select: { id: true, title: true, poNum: true },
+          },
+          recurringPaymentPeriod: {
+            select: {
+              id: true,
+              periodStart: true,
+              poNum: true,
+              recurringPayment: { select: { id: true, name: true, frequency: true } },
+            },
           },
         },
         orderBy: { createdAt: "desc" },

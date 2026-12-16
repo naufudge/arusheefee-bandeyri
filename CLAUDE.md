@@ -53,6 +53,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
 | `components/search/`, `server/routers/search.ts`, `lib/search.ts` | Global search: UI, per-module searchers, module list and permissions |
 | `templates/fiyes/` | Official Ministry of Finance (Fiyes) Excel templates, filled per return; `lib/fiyes.ts` catalogues each form's lines or columns and their cells |
 | `server/lib/stock.ts` | Stock: every quantity change goes through `applyMovement` (ledger row + quantity, never below zero) inside the caller's transaction; GSR issues and reversals; receipts when a stock purchase's PO is received |
+| `lib/recurring-payment.ts`, `server/lib/recurring-payment.ts` | Recurring payments: periods, stages, missing/upcoming periods; a period's files move its payment request (`stageFileAdded` / `stageFileRemoved`). PO numbers are unique across procurements and periods (`server/lib/po-number.ts`); PVs link to either through `resolvePvLink` |
 | `proxy.ts` | Gates every page behind sign-in |
 
 ## Adding a module

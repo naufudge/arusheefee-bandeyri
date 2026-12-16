@@ -4,10 +4,9 @@ import React, { useId, useState } from "react";
 import { History } from "lucide-react";
 import { ApprovalTimeline } from "@/components/approval/ApprovalTimeline";
 import { DisclosureButton } from "@/components/fiyes/FormEntries";
-import type { ProcurementSummary } from "./types";
 
 /** A recorded stage's events, collapsed by default: its state is shown above. */
-export function StageActivity({ events }: { events: ProcurementSummary["events"] }) {
+export function StageActivity({ events }: { events: React.ComponentProps<typeof ApprovalTimeline>["events"] }) {
   const [shown, setShown] = useState(false);
   const bodyId = useId();
   if (events.length === 0) return null;

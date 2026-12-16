@@ -174,7 +174,8 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
   );
 }
 
-function KindSwitch({ on, onToggle, title, text }: { on: boolean; onToggle: () => void; title: string; text: string }) {
+/** A labelled on/off switch row (also used by the recurring payment form). */
+export function KindSwitch({ on, onToggle, title, text }: { on: boolean; onToggle: () => void; title: string; text: string }) {
   return (
     <button
       type="button"

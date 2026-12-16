@@ -8,17 +8,18 @@ import PvForm from "@/components/pv/PvForm";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { ProcurementContextBanner } from "@/components/procurement/ProcurementChip";
 import { ProcurementPrefillNote } from "@/components/pv/ProcurementPrefillNote";
+import { RecurringContextBanner } from "@/components/recurring-payment/RecurringPaymentChip";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 
 const CreatePV = ({
   searchParams,
 }: {
-  searchParams: Promise<{ procurementId?: string; po?: string; vendor?: string }>;
+  searchParams: Promise<{ procurementId?: string; po?: string; vendor?: string; recurringPeriodId?: string }>;
 }) => {
   // Opened from a procurement's "Create …" button, or from a payment
-  // request (its PO number and vendor).
-  const { procurementId, po: rawPo, vendor } = use(searchParams);
+  // request (its PO number and vendor, or the recurring payment period).
+  const { procurementId, po: rawPo, vendor, recurringPeriodId } = use(searchParams);
   const po = rawPo?.trim() || undefined;
   const router = useRouter();
   const hasAccess = useHasPermission(PERMISSIONS.PV_CREATE);
@@ -63,6 +64,7 @@ const CreatePV = ({
       {/* Body */}
       <div className="mx-auto mt-8 max-w-3xl pb-16">
         <ProcurementContextBanner procurementId={procurementId} />
+        <RecurringContextBanner periodId={recurringPeriodId} />
         {po && !procurementId && (
           <div className="mb-6 rounded-md border bg-card px-4 py-3 text-sm">
             For <span className="font-mono font-medium">PO {po}</span>: the PV joins that purchase&apos;s
@@ -73,7 +75,11 @@ const CreatePV = ({
         {(procurementId || po) && (
           <ProcurementPrefillNote by={procurementId ? { procurementId } : { poNum: po! }} />
         )}
-        <PvForm procurementId={procurementId} prefill={po ? { poNum: po, vendor } : undefined} />
+        <PvForm
+          procurementId={procurementId}
+          prefill={po ? { poNum: po, vendor } : undefined}
+          recurringPeriodId={recurringPeriodId}
+        />
       </div>
     </div>
   );

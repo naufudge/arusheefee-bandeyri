@@ -1,5 +1,6 @@
-import { router, permissionProcedure } from "../trpc";
+import { router, permissionProcedure, protectedProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
+import { hasAnyPermission } from "@/lib/permissions";
 import {
   createTemplateSchema,
   updateTemplateSchema,
@@ -19,6 +20,15 @@ export const templatesRouter = router({
       orderBy: { updatedAt: "desc" },
       include: templateInclude,
     });
+  }),
+
+  // Names only, for the recurring payment form's PV template picker: open to
+  // whoever may create PVs or create / edit recurring payments.
+  options: protectedProcedure.query(async ({ ctx }) => {
+    if (!hasAnyPermission(ctx.session, ["pv:create", "recurringpayment:create", "recurringpayment:update"])) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "You can't list PV templates." });
+    }
+    return ctx.prisma.pvTemplate.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } });
   }),
 
   // GET /templates/{id} — used by the apply flow on the create form.

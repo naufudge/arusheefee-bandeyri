@@ -22,6 +22,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { useTRPC } from "@/lib/trpc";
 import { StatusPill } from "@/components/approval/StatusPill";
 import { ProcurementChip } from "@/components/procurement/ProcurementChip";
+import { RecurringPaymentChip } from "@/components/recurring-payment/RecurringPaymentChip";
 import { SignatoryCard } from "@/components/approval/SignatoryCard";
 import { EditSignatoryDialog } from "@/components/approval/EditSignatoryDialog";
 import { ApprovalTimeline } from "@/components/approval/ApprovalTimeline";
@@ -191,6 +192,7 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground sm:mt-4 sm:gap-x-5">
             <StatusPill status={pv.status} />
             <ProcurementChip procurement={pv.procurement} />
+            <RecurringPaymentChip period={pv.recurringPaymentPeriod} />
             <span className="italic tabular-nums text-foreground">
               {format(new Date(pv.date), "d MMM yyyy")}
             </span>
@@ -464,16 +466,17 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
                 canDelete={editAllowed && canDeleteAttachments}
                 viewerClassName="h-[55vh] sm:h-[70vh]"
                 embedViewer
-                // Its own files replace the procurement's documents below.
+                // Its own files replace the procurement's (or recurring
+                // payment's) documents below.
                 onChange={() =>
                   queryClient.invalidateQueries({ queryKey: trpc.pv.referenceDocs.queryKey({ pvNum }) })
                 }
               />
             </div>
 
-            {/* With no files of its own, its procurement's documents, in the
-                order the PDF prints them. */}
-            {pv.procurement && (
+            {/* With no files of its own, its procurement's or recurring
+                payment's documents, in the order the PDF prints them. */}
+            {(pv.procurement || pv.recurringPaymentPeriod) && (
               <div className="lg:col-span-3">
                 <ProcurementDocuments pvNum={pv.pvNum} viewerClassName="h-[55vh] sm:h-[70vh]" />
               </div>

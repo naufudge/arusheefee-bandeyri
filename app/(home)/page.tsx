@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import RecentPvs from "@/components/Dashboard/RecentPvs";
+import RecurringPayments from "@/components/Dashboard/RecurringPayments";
 import { KpiCard, KpiSkeleton } from "@/components/Dashboard/KpiCard";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { useHasPermission } from "@/hooks/use-permissions";
@@ -45,6 +46,7 @@ export default function Home() {
   const [year, setYear] = useState<string>(CURRENT_YEAR.toString());
   const trpc = useTRPC();
   const hasAccess = useHasPermission(PERMISSIONS.DASHBOARD_READ);
+  const canSeeRecurring = useHasPermission(PERMISSIONS.RECURRING_READ);
 
   const { data: pvs, isLoading: pvsLoading } = useQuery({
     ...trpc.pv.byYear.queryOptions({ year }),
@@ -210,6 +212,9 @@ export default function Home() {
           </>
         )}
       </section>
+
+      {/* Missing and upcoming recurring payments, for those who can see them. */}
+      {canSeeRecurring && <RecurringPayments />}
 
       {/* Empty state */}
       {isEmpty && (

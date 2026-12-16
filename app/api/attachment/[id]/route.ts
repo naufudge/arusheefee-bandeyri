@@ -8,6 +8,7 @@ import {
   isKnownAttachmentType,
   isPoFileType,
   isStageFileType,
+  StageFileRefusal,
   stageFileRemoved,
 } from "@/server/lib/attachment-policy";
 
@@ -116,18 +117,27 @@ export async function DELETE(
   }
 
   // A stage file: removing the last one undoes the stage (a CEA back to
-  // signed, a procurement's Bandeyri GSR approval cleared) in the same write.
+  // signed, a procurement's Bandeyri GSR approval cleared, a recurring
+  // payment's automatic request withdrawn) in the same write. A record whose
+  // files are fixed refuses, and the row stays.
   if (isStageFileType(attachment.reference_type)) {
-    await prisma.$transaction(async (tx) => {
-      await tx.attachment.delete({ where: { id: numericId } });
-      await stageFileRemoved(
-        tx,
-        attachment.reference_type,
-        attachment.reference_id,
-        session.user.id,
-        attachment.description || attachment.originalName || "a file",
-      );
-    });
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.attachment.delete({ where: { id: numericId } });
+        await stageFileRemoved(
+          tx,
+          attachment.reference_type,
+          attachment.reference_id,
+          session.user.id,
+          attachment.description || attachment.originalName || "a file",
+        );
+      });
+    } catch (err) {
+      if (err instanceof StageFileRefusal) {
+        return NextResponse.json({ error: err.refusal.error }, { status: err.refusal.status });
+      }
+      throw err;
+    }
     if (attachment.sharepointFileName) {
       await deleteFile(attachment.sharepointFileName).catch((err) =>
         console.error("[attachment DELETE] SharePoint delete failed:", err instanceof Error ? err.message : err),

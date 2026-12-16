@@ -120,17 +120,20 @@ export const BANDEYRI_GSR_FILE_TYPE = "procurement_bandeyri_gsr";
 /** A CEA's final copy, signed on paper: Attachments on the CEA's id. */
 export const CEA_SIGNED_FILE_TYPE = "cea_signed";
 
-/** A received PO's payment request: open until a PV joins, unless closed. */
+/**
+ * A payment request (a received procurement PO, or a recurring payment's
+ * period): open until a PV joins, unless closed.
+ */
 export type PaymentRequestState = "open" | "closed" | "paid" | null;
 
 export function paymentRequestState(p: {
-  poReceivedAt: Date | string | null;
-  paymentRequestClosedAt: Date | string | null;
+  requestedAt: Date | string | null;
+  closedAt: Date | string | null;
   pvCount: number;
 }): PaymentRequestState {
-  if (!p.poReceivedAt) return null;
+  if (!p.requestedAt) return null;
   if (p.pvCount > 0) return "paid";
-  return p.paymentRequestClosedAt ? "closed" : "open";
+  return p.closedAt ? "closed" : "open";
 }
 
 /** The bits of each linked document that progress depends on. */

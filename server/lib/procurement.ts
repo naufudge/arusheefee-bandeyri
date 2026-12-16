@@ -12,7 +12,9 @@ import { hasPermission, type Permission } from "@/lib/permissions";
 import { computeComparison, ratesByPosition } from "@/lib/price-eval";
 import { peSource, resolveCea } from "@/lib/cea";
 import { formNumRange } from "@/lib/asset-creation";
+import { periodLabel } from "@/lib/recurring-payment";
 import { checkAttachmentAccess } from "./attachment-policy";
+import { recurringBundleDocs } from "./recurring-payment";
 
 type Db = Pick<PrismaClient, "procurement" | "gSRForm" | "priceEvaluation">;
 
@@ -147,6 +149,77 @@ export async function pvProcurementId(
   return current ?? null;
 }
 
+/** Where a PV belongs: a procurement, a recurring payment period, or neither. */
+export type PvLink = { procurementId: string | null; recurringPaymentPeriodId: string | null };
+
+const periodLinkSelect = {
+  id: true,
+  poNum: true,
+  periodStart: true,
+  recurringPayment: { select: { name: true, frequency: true } },
+} as const;
+
+/**
+ * pvProcurementId for both kinds of payment. A PO number held by a recurring
+ * payment period puts the PV there; otherwise the procurement rules apply.
+ * Refuses a PV whose PO number and current link disagree, rather than
+ * moving it.
+ */
+export async function resolvePvLink(
+  db: Pick<PrismaClient, "procurement" | "recurringPaymentPeriod">,
+  poNum: string | null | undefined,
+  current: Partial<PvLink>,
+): Promise<PvLink> {
+  const po = tidyPoNum(poNum);
+  const curProcurement = current.procurementId ?? null;
+  const curPeriod = current.recurringPaymentPeriodId ?? null;
+  if (curProcurement && curPeriod) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "A PV pays a procurement or a recurring payment, not both." });
+  }
+  const name = (p: { periodStart: Date; recurringPayment: { name: string; frequency: "MONTHLY" | "ANNUAL" } }) =>
+    `${p.recurringPayment.name} · ${periodLabel(p.recurringPayment.frequency, p.periodStart)}`;
+
+  const owner = po
+    ? await db.recurringPaymentPeriod.findUnique({ where: { poNum: po }, select: periodLinkSelect })
+    : null;
+  if (owner) {
+    if (curProcurement) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `PO ${po} belongs to recurring payment ${name(owner)}, not a procurement. Check the PV's PO number.`,
+      });
+    }
+    if (curPeriod && curPeriod !== owner.id) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `PO ${po} belongs to recurring payment ${name(owner)}. Check the PV's PO number.`,
+      });
+    }
+    return { procurementId: null, recurringPaymentPeriodId: owner.id };
+  }
+
+  if (curPeriod) {
+    const cur = await db.recurringPaymentPeriod.findUnique({ where: { id: curPeriod }, select: periodLinkSelect });
+    if (!cur) throw new TRPCError({ code: "BAD_REQUEST", message: "That recurring payment no longer exists." });
+    if (po && cur.poNum && cur.poNum !== po) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `${name(cur)} is for PO ${cur.poNum}, but the PV's PO number is ${po}. Check the PV's PO number.`,
+      });
+    }
+    const procurement = po ? await db.procurement.findUnique({ where: { poNum: po }, select: { title: true } }) : null;
+    if (procurement) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `PO ${po} belongs to procurement "${procurement.title}", not ${name(cur)}. Check the PV's PO number.`,
+      });
+    }
+    return { procurementId: null, recurringPaymentPeriodId: curPeriod };
+  }
+
+  return { procurementId: await pvProcurementId(db, po, curProcurement), recurringPaymentPeriodId: null };
+}
+
 /**
  * A received PO's payment request that's still open: no PV has joined the
  * procurement and Budget staff haven't closed it. Mirrors paymentRequestState.
@@ -171,19 +244,28 @@ const bundleFile = ({ id, mimeType, originalName, description }: PvBundleFile): 
 });
 
 /**
- * A procurement PV's reference documents, in print order: invoices, the PO,
- * the signed CEA, asset creation, the Bandeyri GSR approval, the price
- * evaluation, the GSR. Null when the PV isn't in a procurement, or has
+ * A PV's reference documents, in print order. For a procurement: invoices,
+ * the PO, the signed CEA, asset creation, the Bandeyri GSR approval, the
+ * price evaluation, the GSR. For a recurring payment: invoices, the PO, the
+ * internal memo, the agreement. Null when the PV is in neither, or has
  * attachments of its own (those are then its reference documents). Only
  * what the user may read is listed; the rest are named by type in `withheld`.
  */
 export async function pvBundleDocs(
-  db: Pick<PrismaClient, "procurement" | "attachment">,
+  db: Pick<PrismaClient, "procurement" | "attachment" | "recurringPaymentPeriod">,
   session: Session,
-  pv: { id: string; procurementId: string | null },
+  pv: { id: string; procurementId: string | null; recurringPaymentPeriodId: string | null },
 ): Promise<{ docs: PvBundleDoc[]; withheld: string[] } | null> {
-  if (!pv.procurementId) return null;
+  if (!pv.procurementId && !pv.recurringPaymentPeriodId) return null;
   if ((await db.attachment.count({ where: { reference_type: "pv", reference_id: pv.id } })) > 0) return null;
+  if (pv.recurringPaymentPeriodId) {
+    return recurringBundleDocs(
+      db,
+      pv.recurringPaymentPeriodId,
+      async (type, referenceId) => (await checkAttachmentAccess(session, type, referenceId, "read")) === null,
+    );
+  }
+  if (!pv.procurementId) return null;
   const procurementId = pv.procurementId;
   const p = await db.procurement.findUnique({
     where: { id: procurementId },

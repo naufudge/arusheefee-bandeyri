@@ -16,11 +16,12 @@ import {
   assertGsrFitsProcurement,
   assertProcurementSlot,
   openPaymentRequestWhere,
-  pvProcurementId,
+  resolvePvLink,
   tidyPoNum,
 } from "../lib/procurement";
 import { receiveIntoStock, reverseProcurementReceipts } from "../lib/stock";
 import { lockPoReceived, registerReceivedSets } from "../lib/asset-register";
+import { claimPoNumber, joinPvsByPo } from "../lib/po-number";
 import {
   PO_FILE_TYPES,
   BANDEYRI_GSR_FILE_TYPE,
@@ -238,7 +239,11 @@ function summarize(p: WithDocs) {
     poReceivedAt: p.poReceivedAt,
     poReceivingDocNum: p.poReceivingDocNum,
     paymentRequestClosedAt: p.paymentRequestClosedAt,
-    paymentRequest: paymentRequestState({ ...p, pvCount: p.pvs.length }),
+    paymentRequest: paymentRequestState({
+      requestedAt: p.poReceivedAt,
+      closedAt: p.paymentRequestClosedAt,
+      pvCount: p.pvs.length,
+    }),
     bandeyriGsrApprovedAt: p.bandeyriGsrApprovedAt,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
@@ -261,55 +266,12 @@ function assertOneKind(input: { isAsset: boolean; isStock: boolean }) {
   }
 }
 
-type Tx = Prisma.TransactionClient;
-
-const listPvs = (nums: string[]) => (nums.length === 1 ? `PV ${nums[0]}` : `PVs ${nums.join(", ")}`);
-
-// One procurement per PO number (the unique index backs this up).
-async function assertPoFree(db: PrismaClient, po: string | null, id?: string) {
-  if (!po) return;
-  const other = await db.procurement.findUnique({ where: { poNum: po }, select: { id: true, title: true } });
-  if (other && other.id !== id) {
-    throw new TRPCError({ code: "CONFLICT", message: `PO ${po} is already on procurement "${other.title}".` });
-  }
-}
-
 const poTaken = (e: unknown, po: string | null) => {
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
     return new TRPCError({ code: "CONFLICT", message: `PO ${po} is already on another procurement.` });
   }
   return e;
 };
-
-// PVs carrying the PO number join the procurement; PVs already in it must
-// carry the same one. Returns how many PVs joined.
-async function linkPoPvs(tx: Tx, procurementId: string, po: string | null): Promise<number> {
-  if (!po) return 0;
-  const mismatched = await tx.pV.findMany({
-    where: { procurementId, AND: [{ poNum: { not: null } }, { poNum: { notIn: [po, ""] } }] },
-    select: { pvNum: true },
-    orderBy: { pvNum: "asc" },
-  });
-  if (mismatched.length > 0) {
-    const one = mismatched.length === 1;
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `${listPvs(mismatched.map((r) => r.pvNum))} in this procurement ${one ? "has a different PO number" : "have different PO numbers"}. Correct ${one ? "it" : "them"} or unlink ${one ? "it" : "them"} before setting PO ${po}.`,
-    });
-  }
-  const elsewhere = await tx.pV.findFirst({
-    where: { poNum: po, AND: [{ procurementId: { not: null } }, { procurementId: { not: procurementId } }] },
-    select: { pvNum: true, procurement: { select: { title: true } } },
-  });
-  if (elsewhere) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `PV ${elsewhere.pvNum} has PO ${po} but is in procurement "${elsewhere.procurement?.title}". Unlink it there first.`,
-    });
-  }
-  const { count } = await tx.pV.updateMany({ where: { poNum: po, procurementId: null }, data: { procurementId } });
-  return count;
-}
 
 // Receiving can create several stock items and movements.
 const TX_OPTIONS = { timeout: 15_000 };
@@ -593,9 +555,10 @@ export const procurementRouter = router({
       }
       const po = tidyPoNum(input.poNum);
       if (po === p.poNum) return { linkedPvs: 0 };
-      await assertPoFree(ctx.prisma, po, p.id);
       try {
         return await ctx.prisma.$transaction(async (tx) => {
+          // Not on another procurement or recurring payment.
+          if (po) await claimPoNumber(tx, po, { procurementId: p.id });
           // Guarded: not received, and still the number read above.
           const { count } = await tx.procurement.updateMany({
             where: { id: p.id, poReceivedAt: null, poNum: p.poNum },
@@ -604,7 +567,7 @@ export const procurementRouter = router({
           if (count === 0) {
             throw new TRPCError({ code: "CONFLICT", message: "The purchase order changed meanwhile. Reload and try again." });
           }
-          const linkedPvs = await linkPoPvs(tx, p.id, po);
+          const linkedPvs = await joinPvsByPo(tx, po, { procurementId: p.id });
           await tx.approvalEvent.create({
             data: { kind: "PO_NUMBER_CHANGED", procurementId: p.id, actorId: ctx.session.user.id, comment: poChange(p.poNum, po) },
           });
@@ -787,7 +750,7 @@ export const procurementRouter = router({
         }
         case "pv": {
           const rows = await ctx.prisma.pV.findMany({
-            where,
+            where: { ...where, recurringPaymentPeriodId: null },
             select: { id: true, pvNum: true, vendor: true, poNum: true },
             orderBy: { date: "desc" },
           });
@@ -852,10 +815,17 @@ export const procurementRouter = router({
         const gsr = await ctx.prisma.gSRForm.findUnique({ where: { id: input.docId }, select: { stockPurpose: true } });
         await assertGsrFitsProcurement(ctx.prisma, input.procurementId, gsr?.stockPurpose ?? "NONE");
       }
-      // A PV's PO number must agree with the procurement's.
+      // A PV's PO number must agree with the procurement's, and it can't
+      // already pay a recurring payment.
       if (input.type === "pv") {
-        const pv = await ctx.prisma.pV.findUnique({ where: { id: input.docId }, select: { poNum: true } });
-        await pvProcurementId(ctx.prisma, pv?.poNum, input.procurementId);
+        const pv = await ctx.prisma.pV.findUnique({
+          where: { id: input.docId },
+          select: { pvNum: true, poNum: true, recurringPaymentPeriodId: true },
+        });
+        if (pv?.recurringPaymentPeriodId) {
+          throw new TRPCError({ code: "CONFLICT", message: `PV ${pv.pvNum} pays a recurring payment, so it can't join a procurement.` });
+        }
+        await resolvePvLink(ctx.prisma, pv?.poNum, { procurementId: input.procurementId });
       }
       if (input.type === "assetCreation") {
         // A completed set joining a received purchase is registered now.

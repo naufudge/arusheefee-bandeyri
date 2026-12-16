@@ -36,6 +36,7 @@ import {
   StatusPill,
 } from "@/components/approval/StatusPill";
 import { returnTitle } from "@/lib/fiyes";
+import { periodHref, periodLabel } from "@/lib/recurring-payment";
 import { PVActionBar } from "@/components/approval/PVActionBar";
 import { PCActionBar } from "@/components/approval/PCActionBar";
 import {
@@ -66,7 +67,7 @@ const PendingApprovalsPage = () => {
     PERMISSIONS.GSR_READ,
     PERMISSIONS.PCRECON_READ,
     PERMISSIONS.FIYES_READ,
-    // Payment requests from received purchase orders.
+    // Payment requests from received purchase orders and recurring payments.
     PERMISSIONS.PV_CREATE,
   ]);
 
@@ -244,6 +245,7 @@ interface PendingTabProps {
 
 function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
   const canOpenProcurement = useHasPermission(PERMISSIONS.PROCUREMENT_READ);
+  const canOpenRecurring = useHasPermission(PERMISSIONS.RECURRING_READ);
   if (isLoading) {
     return (
       <div className="space-y-3">
@@ -320,7 +322,11 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
           </header>
           <div className="flex flex-col gap-3">
             {paymentRequests.map((r) => (
-              <PaymentRequestCard key={r.id} req={r} canOpenProcurement={canOpenProcurement} />
+              <PaymentRequestCard
+                key={`${r.kind}:${r.id}`}
+                req={r}
+                canOpen={r.kind === "recurring" ? canOpenRecurring : canOpenProcurement}
+              />
             ))}
           </div>
         </section>
@@ -425,12 +431,16 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
   );
 }
 
-// ----- Payment request (a received purchase order) -----
+// ----- Payment request (a received purchase order, or a recurring payment) -----
 
 type PaymentRequestRow = {
+  kind: "procurement" | "recurring";
   id: string;
   title: string;
+  href: string;
+  createPvHref: string;
   poNum: string | null;
+  requestedAt: string | Date | null;
   receivedAt: string | Date | null;
   receivingDocNum: string | null;
   receivedBy: string | null;
@@ -438,21 +448,26 @@ type PaymentRequestRow = {
   invoices: { id: number; name: string }[];
 };
 
-// Raising the PV happens on the Create PV form, with the PO number filled
-// in: saving it joins the procurement and clears the request.
-function PaymentRequestCard({ req, canOpenProcurement }: { req: PaymentRequestRow; canOpenProcurement: boolean }) {
-  const params = new URLSearchParams({ po: req.poNum ?? "" });
-  if (req.vendor) params.set("vendor", req.vendor);
-  const since = req.receivedAt ? formatDistanceToNow(new Date(req.receivedAt), { addSuffix: true }) : null;
+// Raising the PV happens on the Create PV form, filled from the request:
+// saving it joins the procurement (by PO number) or the recurring payment,
+// and clears the request.
+function PaymentRequestCard({ req, canOpen }: { req: PaymentRequestRow; canOpen: boolean }) {
+  const since = req.requestedAt ? formatDistanceToNow(new Date(req.requestedAt), { addSuffix: true }) : null;
+  const tag = req.poNum ? `PO ${req.poNum}` : "No PO";
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-md border bg-card p-5 md:flex-row md:items-center md:gap-6">
       <div className="flex min-w-0 flex-1 items-center gap-6">
-        <div className="max-w-[180px] shrink-0 truncate font-mono text-sm font-medium tracking-tight" title={`PO ${req.poNum}`}>
-          PO {req.poNum}
+        <div className="flex max-w-[180px] shrink-0 flex-col">
+          <span className="truncate font-mono text-sm font-medium tracking-tight" title={tag}>
+            {tag}
+          </span>
+          {req.kind === "recurring" && (
+            <span className="mt-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">Recurring</span>
+          )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
-          {canOpenProcurement ? (
-            <Link href={`/procurement/${req.id}`} className="truncate text-sm underline-offset-4 hover:underline" title={req.title}>
+          {canOpen ? (
+            <Link href={req.href} className="truncate text-sm underline-offset-4 hover:underline" title={req.title}>
               {req.title}
             </Link>
           ) : (
@@ -461,7 +476,9 @@ function PaymentRequestCard({ req, canOpenProcurement }: { req: PaymentRequestRo
             </span>
           )}
           <span className="mt-1 truncate text-[11px] text-muted-foreground">
-            Received{req.receivedAt ? ` ${format(new Date(req.receivedAt), "d MMM yyyy")}` : ""}
+            {req.receivedAt
+              ? `Received ${format(new Date(req.receivedAt), "d MMM yyyy")}`
+              : `Requested${req.requestedAt ? ` ${format(new Date(req.requestedAt), "d MMM yyyy")}` : ""}`}
             {req.receivingDocNum ? ` · ${req.receivingDocNum}` : ""}
             {req.receivedBy ? ` · by ${req.receivedBy}` : ""}
             {since ? ` · waiting ${since.replace(/ ago$/, "")}` : ""}
@@ -494,7 +511,7 @@ function PaymentRequestCard({ req, canOpenProcurement }: { req: PaymentRequestRo
       <div className="flex shrink-0 items-center gap-2 self-start md:self-auto">
         <ClosePaymentRequestDialog req={req} />
         <Link
-          href={`/create?${params.toString()}`}
+          href={req.createPvHref}
           className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 text-xs font-medium text-background transition hover:bg-foreground/90"
         >
           <Plus className="size-3.5" />
@@ -512,19 +529,21 @@ function ClosePaymentRequestDialog({ req }: { req: PaymentRequestRow }) {
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const mutation = useMutation(
-    trpc.procurement.closePaymentRequest.mutationOptions({
-      onSuccess: () => {
-        toast({ title: "Payment request closed", description: `PO ${req.poNum}` });
-        queryClient.invalidateQueries({ queryKey: trpc.approvals.pendingCount.queryKey() });
-        queryClient.invalidateQueries({ queryKey: trpc.approvals.pending.queryKey() });
-        queryClient.invalidateQueries({ queryKey: trpc.approvals.history.pathKey() });
-        queryClient.invalidateQueries({ queryKey: trpc.procurement.pathKey() });
-        setOpen(false);
-      },
-      onError: (err) => toast({ title: "Could not close the request", description: err.message }),
-    }),
-  );
+  const handlers = {
+    onSuccess: () => {
+      toast({ title: "Payment request closed", description: req.poNum ? `PO ${req.poNum}` : req.title });
+      queryClient.invalidateQueries({ queryKey: trpc.approvals.pendingCount.queryKey() });
+      queryClient.invalidateQueries({ queryKey: trpc.approvals.pending.queryKey() });
+      queryClient.invalidateQueries({ queryKey: trpc.approvals.history.pathKey() });
+      queryClient.invalidateQueries({ queryKey: trpc.procurement.pathKey() });
+      queryClient.invalidateQueries({ queryKey: trpc.recurringPayment.pathKey() });
+      setOpen(false);
+    },
+    onError: (err: { message: string }) => toast({ title: "Could not close the request", description: err.message }),
+  };
+  const closeProcurement = useMutation(trpc.procurement.closePaymentRequest.mutationOptions(handlers));
+  const closeRecurring = useMutation(trpc.recurringPayment.closePaymentRequest.mutationOptions(handlers));
+  const pending = closeProcurement.isPending || closeRecurring.isPending;
   return (
     <Dialog
       open={open}
@@ -547,14 +566,18 @@ function ClosePaymentRequestDialog({ req }: { req: PaymentRequestRow }) {
           onSubmit={(e) => {
             e.preventDefault();
             if (!reason.trim()) return toast({ title: "Give a reason" });
-            mutation.mutate({ id: req.id, reason: reason.trim() });
+            if (req.kind === "recurring") closeRecurring.mutate({ periodId: req.id, reason: reason.trim() });
+            else closeProcurement.mutate({ id: req.id, reason: reason.trim() });
           }}
         >
           <div className="border-b px-6 py-5">
-            <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Payment request · PO {req.poNum}</div>
+            <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+              Payment request · {req.poNum ? `PO ${req.poNum}` : req.title}
+            </div>
             <DialogTitle className="mt-1 text-xl font-semibold tracking-tight">Close without a PV</DialogTitle>
             <DialogDescription className="mt-1 text-sm text-muted-foreground">
-              For a purchase that won&apos;t be paid by PV, such as one paid from petty cash. The reason is kept on the procurement.
+              For a payment that won&apos;t be made by PV, such as one paid from petty cash. The reason is kept on the{" "}
+              {req.kind === "recurring" ? "recurring payment" : "procurement"}.
             </DialogDescription>
           </div>
           <div className="px-6 py-5">
@@ -576,10 +599,10 @@ function ClosePaymentRequestDialog({ req }: { req: PaymentRequestRow }) {
             </button>
             <button
               type="submit"
-              disabled={mutation.isPending}
+              disabled={pending}
               className="inline-flex h-9 items-center rounded-md bg-foreground px-4 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {mutation.isPending ? "Closing…" : "Close request"}
+              {pending ? "Closing…" : "Close request"}
             </button>
           </div>
         </form>
@@ -1048,6 +1071,12 @@ type HistoryRow = {
   pcReconciliation?: { id: string; reportNum: string; periodText: string } | null;
   fiyesReturn?: { id: string; period: string; kind: "MONTHLY" | "YEARLY"; year: number; month: number | null } | null;
   procurement?: { id: string; title: string; poNum: string | null } | null;
+  recurringPaymentPeriod?: {
+    id: string;
+    periodStart: string | Date;
+    poNum: string | null;
+    recurringPayment: { id: string; name: string; frequency: "MONTHLY" | "ANNUAL" };
+  } | null;
 };
 
 function HistoryTab({
@@ -1147,7 +1176,20 @@ function HistoryRow({ event }: { event: HistoryRow }) {
                       href: `/procurement/${event.procurement.id}`,
                       kindBadge: "PO" as const,
                     }
-                  : null;
+                  : event.recurringPaymentPeriod
+                    ? {
+                        label: event.recurringPaymentPeriod.poNum
+                          ? `PO ${event.recurringPaymentPeriod.poNum}`
+                          : periodLabel(event.recurringPaymentPeriod.recurringPayment.frequency, event.recurringPaymentPeriod.periodStart),
+                        sub: `${event.recurringPaymentPeriod.recurringPayment.name} · ${periodLabel(event.recurringPaymentPeriod.recurringPayment.frequency, event.recurringPaymentPeriod.periodStart)}`,
+                        href: periodHref(
+                          event.recurringPaymentPeriod.recurringPayment.id,
+                          event.recurringPaymentPeriod.recurringPayment.frequency,
+                          event.recurringPaymentPeriod.periodStart,
+                        ),
+                        kindBadge: "RP" as const,
+                      }
+                    : null;
 
   const roleSuffix = event.pettyCashRole
     ? ` · ${PC_ROLE_LABEL[event.pettyCashRole] ?? event.pettyCashRole}`

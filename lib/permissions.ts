@@ -96,6 +96,17 @@ export const PERMISSIONS = {
   // The Bandeyri GSR approval stage: the Finance Ministry's approval document.
   PROCUREMENT_BANDEYRI_GSR: "procurement:bandeyri_gsr",
 
+  // ----- Recurring payments -----
+  // A payment repeating monthly or yearly, with one payment per period.
+  // `update` covers the agreement, invoice and internal memo files; the PO
+  // stage has its own two, like a procurement's.
+  RECURRING_READ: "recurringpayment:read",
+  RECURRING_CREATE: "recurringpayment:create",
+  RECURRING_UPDATE: "recurringpayment:update",
+  RECURRING_DELETE: "recurringpayment:delete",
+  RECURRING_PURCHASE_ORDER: "recurringpayment:purchase_order",
+  RECURRING_RECEIVE: "recurringpayment:receive",
+
   // ----- Price Evaluation -----
   // Procurement quote comparison with a sequential sign-off. Send /
   // budget-check / check / approve are assignee-gated, not permission-gated.
@@ -458,6 +469,44 @@ export const PERMISSION_GROUPS: {
         label: "Manage Bandeyri GSR approvals",
         description:
           "Upload or remove a procurement's GSR approval from the Finance Ministry's Bandeyri system, which completes that stage.",
+      },
+    ],
+  },
+  {
+    label: "Recurring Payments",
+    permissions: [
+      {
+        key: PERMISSIONS.RECURRING_READ,
+        label: "View recurring payments",
+        description:
+          "Browse recurring payments, their payments for each period and documents, and see missing and upcoming payments on the dashboard.",
+      },
+      {
+        key: PERMISSIONS.RECURRING_CREATE,
+        label: "Create recurring payments",
+        description: "Set up a recurring payment and create its payment for a month or year.",
+      },
+      {
+        key: PERMISSIONS.RECURRING_UPDATE,
+        label: "Edit recurring payments",
+        description:
+          "Edit a recurring payment, and upload or remove its agreement and its payments' invoices and internal memos. Uploading the last required document of a payment without a PO raises its payment request.",
+      },
+      {
+        key: PERMISSIONS.RECURRING_DELETE,
+        label: "Delete recurring payments",
+        description: "Remove a recurring payment with no payments, or a payment that isn't received or paid.",
+      },
+      {
+        key: PERMISSIONS.RECURRING_PURCHASE_ORDER,
+        label: "Manage recurring payment POs",
+        description: "Set a payment's PO number and upload or remove its PO (until it's received).",
+      },
+      {
+        key: PERMISSIONS.RECURRING_RECEIVE,
+        label: "Receive recurring payment POs",
+        description:
+          "Mark a payment's PO received with its receiving document number, which raises the payment request for Budget staff, or undo it.",
       },
     ],
   },

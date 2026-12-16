@@ -19,6 +19,7 @@ import { AttachmentViewerModal } from "@/components/attachments/AttachmentViewer
 import { AttachmentPreview } from "@/components/attachments/AttachmentPreview";
 import { getAttachmentKind, isPreviewable } from "@/lib/attachment-kind";
 import type { BANDEYRI_GSR_FILE_TYPE, CEA_SIGNED_FILE_TYPE, PoFileType } from "@/lib/procurement";
+import type { RECURRING_FILE_TYPES } from "@/lib/recurring-payment";
 
 type Attachment = {
   id: number;
@@ -36,7 +37,8 @@ interface AttachmentSectionProps {
     | "price_evaluation"
     | PoFileType
     | typeof BANDEYRI_GSR_FILE_TYPE
-    | typeof CEA_SIGNED_FILE_TYPE;
+    | typeof CEA_SIGNED_FILE_TYPE
+    | (typeof RECURRING_FILE_TYPES)[keyof typeof RECURRING_FILE_TYPES];
   referenceId: string;
   /** Heading; "Reference documents" by default. */
   title?: string;

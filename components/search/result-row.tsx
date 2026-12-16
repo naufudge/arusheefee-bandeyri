@@ -8,6 +8,7 @@ import {
   FileStack,
   Landmark,
   Package,
+  Repeat,
   Scale,
   ShoppingBag,
   Wallet,
@@ -38,6 +39,7 @@ export const MODULE_ICON: Record<SearchModule, React.ComponentType<{ className?:
   assetcreation: FileStack,
   asset: Package,
   procurement: ShoppingBag,
+  recurringPayment: Repeat,
   cea: Landmark,
   fiyes: FileSpreadsheet,
   stock: Boxes,
@@ -132,6 +134,7 @@ function HitPill({ group, index }: { group: SearchGroup; index: number }) {
     }
     case "asset":
     case "procurement":
+    case "recurringPayment":
       return null;
   }
 }

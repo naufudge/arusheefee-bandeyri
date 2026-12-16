@@ -90,6 +90,10 @@ model Staff {
   // Procurements this staff member started
   createdProcurements Procurement[] @relation("ProcurementCreatedBy")
 
+  // Recurring payments and period payments this staff member created
+  createdRecurringPayments       RecurringPayment[]       @relation("RecurringPaymentCreatedBy")
+  createdRecurringPaymentPeriods RecurringPaymentPeriod[] @relation("RecurringPaymentPeriodCreatedBy")
+
   // Stock movements this staff member recorded
   stockMovements StockMovement[] @relation("StockMovementCreatedBy")
 
@@ -199,11 +203,16 @@ model PV {
   procurementId String?
   procurement   Procurement? @relation(fields: [procurementId], references: [id], onDelete: SetNull)
 
+  // Or the recurring payment period it pays (never both; a CHECK enforces it).
+  recurringPaymentPeriodId String?
+  recurringPaymentPeriod   RecurringPaymentPeriod? @relation(fields: [recurringPaymentPeriodId], references: [id], onDelete: SetNull)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([status])
   @@index([procurementId])
+  @@index([recurringPaymentPeriodId])
   @@index([poNum])
   @@map("pvs")
 }
@@ -423,6 +432,9 @@ model PvTemplate {
 
   createdById String
   createdBy   Staff  @relation("PvTemplateCreator", fields: [createdById], references: [id])
+
+  // Recurring payments whose PVs start from this template.
+  recurringPayments RecurringPayment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1013,8 +1025,8 @@ model Procurement {
 
   // Set when the PO is received (the date entered, and the receiving
   // document's number). Who did it is on the PO_RECEIVED event.
-  poReceivedAt      DateTime?
-  poReceivingDocNum String?
+  poReceivedAt           DateTime?
+  poReceivingDocNum      String?
   // A received PO's payment request is open until a PV joins, unless Budget
   // staff close it (the reason is on the PAYMENT_REQUEST_CLOSED event).
   paymentRequestClosedAt DateTime?
@@ -1039,6 +1051,82 @@ model Procurement {
   updatedAt DateTime @updatedAt
 
   @@map("procurements")
+}
+
+// ----- Recurring payments -----
+// A payment that repeats monthly or yearly (internet, rent, a maintenance
+// contract). Its agreement files are Attachments (recurring_agreement). Each
+// period gets one RecurringPaymentPeriod, which goes through the stages in
+// lib/recurring-payment.ts.
+model RecurringPayment {
+  id        String           @id @default(cuid())
+  name      String           @unique
+  frequency BillingFrequency
+
+  // Missing periods are counted from the period it was created in (createdAt).
+  // A stopped one (e.g. its contract ended) is never missing or upcoming.
+  active Boolean @default(true)
+
+  // What each period needs; copied onto a period when it's created.
+  invoiceRequired Boolean @default(false)
+  memoRequired    Boolean @default(false)
+  poRequired      Boolean @default(false)
+
+  // When the agreement ends; set once one is uploaded, cleared when the last
+  // agreement file is removed. Flagged as it nears (lib/recurring-payment.ts).
+  agreementEndsOn DateTime? @db.Date
+
+  // A new PV for any of its periods starts from this template.
+  pvTemplateId String?
+  pvTemplate   PvTemplate? @relation(fields: [pvTemplateId], references: [id], onDelete: SetNull)
+
+  createdById String?
+  createdBy   Staff?  @relation("RecurringPaymentCreatedBy", fields: [createdById], references: [id])
+
+  periods RecurringPaymentPeriod[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("recurring_payments")
+}
+
+// One period's payment of a recurring payment. Its invoice, internal memo
+// and PO files are Attachments (recurring_invoice / _memo / _po). The payment
+// request opens when the PO is received or, without a PO, once the required
+// documents are uploaded (paymentRequestedAt).
+model RecurringPaymentPeriod {
+  id                 String           @id @default(cuid())
+  recurringPaymentId String
+  recurringPayment   RecurringPayment @relation(fields: [recurringPaymentId], references: [id])
+  // The 1st of the month (monthly) or 1 January (annual).
+  periodStart        DateTime         @db.Date
+
+  // Copied from the recurring payment when created, so it never changes shape.
+  invoiceRequired Boolean
+  memoRequired    Boolean
+  poRequired      Boolean
+
+  // Unique across procurements too (server/lib/po-number.ts).
+  poNum             String?   @unique
+  poReceivedAt      DateTime?
+  poReceivingDocNum String?
+
+  paymentRequestedAt     DateTime?
+  // Budget staff closed the request without a PV (reason on the event).
+  paymentRequestClosedAt DateTime?
+
+  createdById String?
+  createdBy   Staff?  @relation("RecurringPaymentPeriodCreatedBy", fields: [createdById], references: [id])
+
+  pvs            PV[]
+  approvalEvents ApprovalEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([recurringPaymentId, periodStart])
+  @@map("recurring_payment_periods")
 }
 
 // ----- Fiyes returns -----
@@ -1118,6 +1206,11 @@ model FiyesPayable {
 
 // Whether an Asset's `date` was recorded as a bare year or a full date.
 // Drives how the date column is rendered on export so it round-trips.
+enum BillingFrequency {
+  MONTHLY
+  ANNUAL
+}
+
 enum AssetDatePrecision {
   YEAR
   FULL
@@ -1260,6 +1353,8 @@ enum ApprovalEventKind {
   CEA_SIGNED_COPY_REMOVED
   BANDEYRI_GSR_APPROVED
   BANDEYRI_GSR_REMOVED
+  PAYMENT_REQUESTED
+  PAYMENT_REQUEST_WITHDRAWN
 }
 
 // Polymorphic timeline table. Exactly one of `pvId` / `pettyCashId` is
@@ -1267,32 +1362,34 @@ enum ApprovalEventKind {
 // `pettyCashRole` is populated only for PC events to identify which of
 // the five roles the event refers to.
 model ApprovalEvent {
-  id                   String            @id @default(cuid())
-  kind                 ApprovalEventKind
-  pvId                 String?
-  pettyCashId          String?
-  gsrFormId            String?
-  pcReconciliationId   String?
-  priceEvaluationId    String?
-  assetCreationId      String?
-  capitalExpenditureId String?
-  fiyesReturnId        String?
-  procurementId        String?
-  pettyCashRole        String?
-  actorId              String
-  comment              String?
-  createdAt            DateTime          @default(now())
+  id                       String            @id @default(cuid())
+  kind                     ApprovalEventKind
+  pvId                     String?
+  pettyCashId              String?
+  gsrFormId                String?
+  pcReconciliationId       String?
+  priceEvaluationId        String?
+  assetCreationId          String?
+  capitalExpenditureId     String?
+  fiyesReturnId            String?
+  procurementId            String?
+  recurringPaymentPeriodId String?
+  pettyCashRole            String?
+  actorId                  String
+  comment                  String?
+  createdAt                DateTime          @default(now())
 
-  pv                 PV?                 @relation(fields: [pvId], references: [id], onDelete: Cascade)
-  pettyCash          PettyCash?          @relation(fields: [pettyCashId], references: [id], onDelete: Cascade)
-  gsrForm            GSRForm?            @relation(fields: [gsrFormId], references: [id], onDelete: Cascade)
-  pcReconciliation   PcReconciliation?   @relation(fields: [pcReconciliationId], references: [id], onDelete: Cascade)
-  priceEvaluation    PriceEvaluation?    @relation(fields: [priceEvaluationId], references: [id], onDelete: Cascade)
-  assetCreation      AssetCreation?      @relation(fields: [assetCreationId], references: [id], onDelete: Cascade)
-  capitalExpenditure CapitalExpenditure? @relation(fields: [capitalExpenditureId], references: [id], onDelete: Cascade)
-  fiyesReturn        FiyesReturn?        @relation(fields: [fiyesReturnId], references: [id], onDelete: Cascade)
-  procurement        Procurement?        @relation(fields: [procurementId], references: [id], onDelete: Cascade)
-  actor              Staff               @relation("ApprovalActor", fields: [actorId], references: [id])
+  pv                     PV?                     @relation(fields: [pvId], references: [id], onDelete: Cascade)
+  pettyCash              PettyCash?              @relation(fields: [pettyCashId], references: [id], onDelete: Cascade)
+  gsrForm                GSRForm?                @relation(fields: [gsrFormId], references: [id], onDelete: Cascade)
+  pcReconciliation       PcReconciliation?       @relation(fields: [pcReconciliationId], references: [id], onDelete: Cascade)
+  priceEvaluation        PriceEvaluation?        @relation(fields: [priceEvaluationId], references: [id], onDelete: Cascade)
+  assetCreation          AssetCreation?          @relation(fields: [assetCreationId], references: [id], onDelete: Cascade)
+  capitalExpenditure     CapitalExpenditure?     @relation(fields: [capitalExpenditureId], references: [id], onDelete: Cascade)
+  fiyesReturn            FiyesReturn?            @relation(fields: [fiyesReturnId], references: [id], onDelete: Cascade)
+  procurement            Procurement?            @relation(fields: [procurementId], references: [id], onDelete: Cascade)
+  recurringPaymentPeriod RecurringPaymentPeriod? @relation(fields: [recurringPaymentPeriodId], references: [id], onDelete: Cascade)
+  actor                  Staff                   @relation("ApprovalActor", fields: [actorId], references: [id])
 
   @@index([pvId, createdAt])
   @@index([pettyCashId, createdAt])
@@ -1303,5 +1400,6 @@ model ApprovalEvent {
   @@index([capitalExpenditureId, createdAt])
   @@index([fiyesReturnId, createdAt])
   @@index([procurementId, createdAt])
+  @@index([recurringPaymentPeriodId, createdAt])
   @@map("approval_events")
 }

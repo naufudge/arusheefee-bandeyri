@@ -24,6 +24,7 @@ import {
   FileSpreadsheet,
   Landmark,
   Boxes,
+  Repeat,
 } from "lucide-react";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 
@@ -183,6 +184,12 @@ export const navGroups: NavGroup[] = [
         url: "/procurement-register",
         icon: ShoppingBag,
         requires: PERMISSIONS.PROCUREMENT_READ,
+      },
+      {
+        title: "Recurring Payments",
+        url: "/recurring-payment-register",
+        icon: Repeat,
+        requires: PERMISSIONS.RECURRING_READ,
       },
       {
         title: "Price Evaluations",
