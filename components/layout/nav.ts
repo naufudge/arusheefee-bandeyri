@@ -86,7 +86,7 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
-    label: "Vouchers",
+    label: "Payments",
     items: [
       {
         title: "PV Register",
@@ -99,6 +99,12 @@ export const navGroups: NavGroup[] = [
         url: "/create",
         icon: NotebookPen,
         requires: PERMISSIONS.PV_CREATE,
+      },
+      {
+        title: "Recurring Payments",
+        url: "/recurring-payment-register",
+        icon: Repeat,
+        requires: PERMISSIONS.RECURRING_READ,
       },
     ],
   },
@@ -184,12 +190,6 @@ export const navGroups: NavGroup[] = [
         url: "/procurement-register",
         icon: ShoppingBag,
         requires: PERMISSIONS.PROCUREMENT_READ,
-      },
-      {
-        title: "Recurring Payments",
-        url: "/recurring-payment-register",
-        icon: Repeat,
-        requires: PERMISSIONS.RECURRING_READ,
       },
       {
         title: "Price Evaluations",
