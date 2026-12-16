@@ -13,26 +13,25 @@ const templateGlSchema = z.object({
 
 // Per-invoice template entry. Same "stub, not voucher" philosophy:
 // fields accept zero and empty values so users can template the
-// shape without committing to numbers.
+// shape without committing to numbers. No invoice number or date: each
+// PV's own (unknown keys are stripped, so they're never stored).
 const templateInvoiceSchema = z.object({
   comments: z.string().optional(),
-  invoiceNumber: z.string().optional().nullable(),
-  invoiceDate: z.coerce.date().optional().nullable(),
   invoiceTotal: z.coerce.number().multipleOf(0.01).optional(),
   glDetails: z.array(templateGlSchema).optional(),
 });
 
 /**
- * The pre-defined PV fields a template stores. Every field is optional;
- * `pvNum` is intentionally absent so a template can never accidentally
- * pre-fill the PV number. Staff are referenced by ID (stable across
- * renames); dates are coerced from JSON strings on the wire.
+ * The pre-defined PV fields a template stores. Every field is optional.
+ * The PV number, its dates and its invoice numbers are left out: they
+ * belong to each PV, so a template never stores or fills them (zod strips
+ * them, also from templates saved before). Staff are referenced by ID
+ * (stable across renames).
  */
 export const templateValuesSchema = z.object({
   businessArea: z.coerce.number().int().optional(),
   agency: z.string().optional(),
   vendor: z.string().optional(),
-  date: z.coerce.date().optional().nullable(),
   notes: z.string().optional(),
   currency: z.string().optional(),
   // Same "stub" rule as the per-row numeric fields — accept any
@@ -41,10 +40,7 @@ export const templateValuesSchema = z.object({
 
   poNum: z.string().optional().nullable(),
   paymentMethod: z.string().optional(),
-  parkedDate: z.coerce.date().optional().nullable(),
-  postingDate: z.coerce.date().optional().nullable(),
   clearingDocNum: z.string().optional().nullable(),
-  clearingDocDate: z.coerce.date().optional().nullable(),
   transferNum: z.string().optional().nullable(),
   // Plain boolean, not coerced: z.coerce.boolean() would read "false" as true.
   isPettyCashReimbursement: z.boolean().optional(),

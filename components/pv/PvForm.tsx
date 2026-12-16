@@ -548,14 +548,11 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
     if (values.businessArea != null) setValue("businessArea", values.businessArea, { shouldDirty: true });
     if (values.agency != null) setValue("agency", values.agency, { shouldDirty: true });
     if (values.vendor != null) setValue("vendor", values.vendor, { shouldDirty: true });
-    if (values.date != null) setValue("date", new Date(values.date), { shouldDirty: true });
     if (values.notes != null) setValue("notes", values.notes, { shouldDirty: true });
     if (values.currency != null) setValue("currency", values.currency, { shouldDirty: true });
     if (values.exchangeRate != null) setValue("exchangeRate", values.exchangeRate, { shouldDirty: true });
     if (values.poNum != null) setValue("poNum", values.poNum, { shouldDirty: true });
     if (values.paymentMethod != null) setValue("paymentMethod", values.paymentMethod, { shouldDirty: true });
-    if (values.parkedDate != null) setValue("parkedDate", new Date(values.parkedDate), { shouldDirty: true });
-    if (values.postingDate != null) setValue("postingDate", new Date(values.postingDate), { shouldDirty: true });
     if (values.transferNum != null) setValue("transferNum", values.transferNum, { shouldDirty: true });
     if (values.isPettyCashReimbursement != null) {
       setValue("isPettyCashReimbursement", values.isPettyCashReimbursement, { shouldDirty: true });
@@ -563,7 +560,6 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
 
     // Form nests clearingDoc; template stores it flat — translate.
     if (values.clearingDocNum != null) setValue("clearingDoc.num", values.clearingDocNum, { shouldDirty: true });
-    if (values.clearingDocDate != null) setValue("clearingDoc.date", new Date(values.clearingDocDate), { shouldDirty: true });
 
     // Signatories: template stores IDs (stable); form uses name +
     // designation. Look each one up; skip + count if the staff has
@@ -592,13 +588,30 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
       });
     }
 
-    // Invoices: wholesale replace if the template defines any. The
-    // template stores the same nested shape the form uses.
+    // Invoices: the template's lines take its comments, totals and GL, but
+    // each keeps the PV's own invoice number, date and document number (a
+    // template never changes those). Lines past the template's are kept.
     if (values.invoiceDetails && values.invoiceDetails.length > 0) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      setValue("invoiceDetails", values.invoiceDetails as any, {
-        shouldDirty: true,
+      const current = getValue("invoiceDetails") ?? [];
+      const lines = values.invoiceDetails.map((t, i) => {
+        const own = current[i] ?? {
+          comments: "",
+          documentNumber: "",
+          invoiceNumber: "",
+          invoiceDate: new Date(),
+          invoiceTotal: 0,
+          glDetails: [{ code: 0, fund: "C-GOM", amount: 0 }],
+        };
+        return {
+          ...own,
+          ...(t.comments != null && { comments: t.comments }),
+          ...(t.invoiceTotal != null && { invoiceTotal: t.invoiceTotal }),
+          ...(t.glDetails?.length && {
+            glDetails: t.glDetails.map((g) => ({ code: g.code ?? 0, fund: g.fund ?? "C-GOM", amount: g.amount ?? 0 })),
+          }),
+        };
       });
+      setValue("invoiceDetails", [...lines, ...current.slice(lines.length)], { shouldDirty: true });
     }
   };
 
@@ -681,20 +694,16 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
     if (typeof v.businessArea === "number") result.businessArea = v.businessArea;
     if (isNonEmptyStr(v.agency)) result.agency = v.agency;
     if (isNonEmptyStr(v.vendor)) result.vendor = v.vendor;
-    if (v.date instanceof Date) result.date = v.date;
     if (isNonEmptyStr(v.notes)) result.notes = v.notes;
     if (isNonEmptyStr(v.currency)) result.currency = v.currency;
     if (typeof v.exchangeRate === "number") result.exchangeRate = v.exchangeRate;
     if (isNonEmptyStr(v.poNum)) result.poNum = v.poNum;
     if (isNonEmptyStr(v.paymentMethod)) result.paymentMethod = v.paymentMethod;
-    if (v.parkedDate instanceof Date) result.parkedDate = v.parkedDate;
-    if (v.postingDate instanceof Date) result.postingDate = v.postingDate;
     if (isNonEmptyStr(v.transferNum)) result.transferNum = v.transferNum;
     // Saved ticked or not, so applying a template also clears a tick left
     // by another one (a stray tick would count the PV as a petty cash top-up).
     result.isPettyCashReimbursement = !!v.isPettyCashReimbursement;
     if (isNonEmptyStr(v.clearingDoc?.num)) result.clearingDocNum = v.clearingDoc.num;
-    if (v.clearingDoc?.date instanceof Date) result.clearingDocDate = v.clearingDoc.date;
 
     const idFor = (name: string | undefined) => findStaffId(name);
     const preparedId = idFor(v.preparedBy?.name);
@@ -722,9 +731,13 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
       );
       return hasComments || hasTotal || hasGL;
     });
+    // Each line's invoice number, date and document number stay with the PV.
     if (invoices.length > 0) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      result.invoiceDetails = invoices as any;
+      result.invoiceDetails = invoices.map((inv) => ({
+        comments: inv.comments,
+        invoiceTotal: inv.invoiceTotal,
+        glDetails: inv.glDetails,
+      }));
     }
 
     return result;
@@ -812,7 +825,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 Pick a saved template to pre-fill the form. The PV
-                number is always left blank for you to fill in.
+                number, dates and invoice numbers are left for you to fill in.
               </p>
             </div>
             <TemplatePicker

@@ -165,7 +165,7 @@ export function SaveTemplateDialog({
               ? willUpdate
                 ? "Overwrites the loaded template with the current form values. Change the name to save as new instead."
                 : "You're saving as a new template — the loaded template is left as-is."
-              : "Stores every non-empty field currently in the form (the PV number is always left out)."}
+              : "Stores every non-empty field currently in the form, except the PV number, dates and invoice numbers."}
           </DialogDescription>
         </div>
 

@@ -6,20 +6,32 @@ import {
   updateTemplateSchema,
   getTemplateSchema,
   deleteTemplateSchema,
+  templateValuesSchema,
+  type TemplateValues,
 } from "../schemas/template.schema";
 
 const templateInclude = {
   createdBy: { select: { id: true, name: true } },
 } as const;
 
+// Stored values as the schema reads them, so fields a template no longer
+// keeps (dates, invoice numbers, saved before they were left out) never
+// reach a form.
+function withStoredValues<T extends { id: string; values: unknown }>(tpl: T): Omit<T, "values"> & { values: TemplateValues } {
+  const parsed = templateValuesSchema.safeParse(tpl.values);
+  if (!parsed.success) console.error(`[templates] stored values of ${tpl.id} don't parse`);
+  return { ...tpl, values: parsed.success ? parsed.data : {} };
+}
+
 export const templatesRouter = router({
   // GET /templates — list all templates. Shared across everyone with
   // pv:create (decision: one library for the team).
   list: permissionProcedure("pv:create").query(async ({ ctx }) => {
-    return ctx.prisma.pvTemplate.findMany({
+    const templates = await ctx.prisma.pvTemplate.findMany({
       orderBy: { updatedAt: "desc" },
       include: templateInclude,
     });
+    return templates.map(withStoredValues);
   }),
 
   // Names only, for the recurring payment form's PV template picker: open to
@@ -45,7 +57,7 @@ export const templatesRouter = router({
           message: `Template ${input.id} not found`,
         });
       }
-      return tpl;
+      return withStoredValues(tpl);
     }),
 
   // POST /templates — save the current form state as a template.
