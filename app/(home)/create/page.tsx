@@ -8,6 +8,7 @@ import PvForm from "@/components/pv/PvForm";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { ProcurementContextBanner } from "@/components/procurement/ProcurementChip";
 import { ProcurementPrefillNote } from "@/components/pv/ProcurementPrefillNote";
+import { ProcurementDocuments } from "@/components/pv/ProcurementDocuments";
 import { RecurringContextBanner } from "@/components/recurring-payment/RecurringPaymentChip";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -80,6 +81,17 @@ const CreatePV = ({
           prefill={po ? { poNum: po, vendor } : undefined}
           recurringPeriodId={recurringPeriodId}
         />
+        {/* The payment request's invoice and PO to work from, once it's
+            raised (PO received, recurring payment requested). */}
+        {(procurementId || po || recurringPeriodId) && (
+          <div className="mt-10">
+            <ProcurementDocuments
+              {...(procurementId ? { procurementId } : po ? { poNum: po } : { periodId: recurringPeriodId! })}
+              invoiceAndPoOnly
+              viewerClassName="h-[70vh]"
+            />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import {
   setPvSignatorySchema,
   pvProcurementPrefillSchema,
   pvRecurringPrefillSchema,
+  docsSourceSchema,
   type PvSignatoryRole,
   type GLDetailInput,
 } from "../schemas/pv.schema";
@@ -19,7 +20,15 @@ import {
   getSignatureDataUrl,
 } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
-import { assertProcurementSlot, procurementBackLink, pvBundleDocs, pvPrefillFrom, resolvePvLink, tidyPoNum } from "../lib/procurement";
+import {
+  assertProcurementSlot,
+  procurementBackLink,
+  pvBundleDocs,
+  pvPrefillFrom,
+  resolvePvLink,
+  sourceBundleDocs,
+  tidyPoNum,
+} from "../lib/procurement";
 import { assertPeriodPayable, pvRecurringPrefill } from "../lib/recurring-payment";
 import { toMvr } from "@/utils/currency";
 
@@ -826,18 +835,15 @@ export const pvRouter = router({
       });
     }),
 
-  // A procurement or recurring payment PV's reference documents, in print
-  // order, all of them (server/lib/procurement.ts pvBundleDocs). Null for a
-  // PV in neither, or one with attachments of its own.
-  referenceDocs: permissionProcedure("pv:read")
-    .input(getPvByNumSchema)
+  // Reference documents, in print order, all of them: a saved procurement or
+  // recurring payment PV's (pv:read), or a raised payment request's while its
+  // PV is being created (pv:create). Checked in sourceBundleDocs. Null when
+  // there are none (or the PV has attachments of its own).
+  referenceDocs: protectedProcedure
+    .input(docsSourceSchema)
     .query(async ({ ctx, input }) => {
-      const pv = await ctx.prisma.pV.findUnique({
-        where: { pvNum: input.pvNum },
-        select: { id: true, procurementId: true, recurringPaymentPeriodId: true },
-      });
-      if (!pv) throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
-      return pvBundleDocs(ctx.prisma, pv);
+      const bundle = await sourceBundleDocs(ctx.prisma, ctx.session, input);
+      return bundle && { docs: bundle.docs };
     }),
 
   // What a new PV takes from a recurring payment period: its PV template,
@@ -896,7 +902,8 @@ export const pvRouter = router({
 
       // A procurement's or recurring payment's PV prints with its documents
       // after it, unless it has attachments of its own.
-      const bundle = await pvBundleDocs(ctx.prisma, pv);
+      const found = await pvBundleDocs(ctx.prisma, pv);
+      const bundle = found && { docs: found.docs };
 
       return {
         ...pv,

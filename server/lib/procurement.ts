@@ -13,6 +13,8 @@ import { computeComparison, ratesByPosition } from "@/lib/price-eval";
 import { peSource, resolveCea } from "@/lib/cea";
 import { formNumRange } from "@/lib/asset-creation";
 import { periodLabel } from "@/lib/recurring-payment";
+import { DOCS_SOURCE_PARAM, INVOICE_AND_PO, type BundleFileGroup, type DocsSource } from "@/lib/docs-source";
+import { docsSourceSchema } from "../schemas/pv.schema";
 import { recurringBundleDocs } from "./recurring-payment";
 
 type Db = Pick<PrismaClient, "procurement" | "gSRForm" | "priceEvaluation">;
@@ -232,7 +234,7 @@ export const openPaymentRequestWhere = {
 /** A document a PV's PDF carries from its procurement. */
 type PvBundleFile = { id: number; mimeType: string | null; originalName: string | null; description: string };
 export type PvBundleDoc =
-  | { kind: "files"; label: string; files: PvBundleFile[] }
+  | { kind: "files"; group: BundleFileGroup; label: string; files: PvBundleFile[] }
   | { kind: "assetCreation" | "priceEval" | "gsr"; label: string; num: string };
 
 const bundleFile = ({ id, mimeType, originalName, description }: PvBundleFile): PvBundleFile => ({
@@ -244,28 +246,20 @@ const bundleFile = ({ id, mimeType, originalName, description }: PvBundleFile): 
 
 type BundleDb = Pick<PrismaClient, "pV" | "procurement" | "attachment" | "recurringPaymentPeriod">;
 
+/** Reference documents in print order, and the price evaluation whose quotations open with them. */
+export type PvBundle = { docs: PvBundleDoc[]; priceEvalId: string | null };
+
 /**
- * A PV's reference documents, in print order. For a procurement: invoices,
- * the PO, the signed CEA, asset creation, the Bandeyri GSR approval, the
- * price evaluation, the GSR. For a recurring payment: invoices, the PO, the
- * internal memo, the agreement. Null when the PV is in neither, or has
- * attachments of its own (those are then its reference documents). Anyone
- * who can read the PV gets all of them (pvBundleScope opens them).
+ * A procurement's reference documents, in print order: invoices, the PO,
+ * the signed CEA, asset creation, the Bandeyri GSR approval, the price
+ * evaluation, the GSR.
  */
-export async function pvBundleDocs(
-  db: BundleDb,
-  pv: { id: string; procurementId: string | null; recurringPaymentPeriodId: string | null },
-): Promise<{ docs: PvBundleDoc[] } | null> {
-  if (!pv.procurementId && !pv.recurringPaymentPeriodId) return null;
-  if ((await db.attachment.count({ where: { reference_type: "pv", reference_id: pv.id } })) > 0) return null;
-  if (pv.recurringPaymentPeriodId) return recurringBundleDocs(db, pv.recurringPaymentPeriodId);
-  if (!pv.procurementId) return null;
-  const procurementId = pv.procurementId;
+async function procurementBundleDocs(db: BundleDb, procurementId: string): Promise<PvBundle | null> {
   const p = await db.procurement.findUnique({
     where: { id: procurementId },
     select: {
       gsrForm: { select: { gsrFormNum: true } },
-      priceEvaluation: { select: { evalNum: true } },
+      priceEvaluation: { select: { id: true, evalNum: true } },
       capitalExpenditure: { select: { id: true, ceaNum: true, status: true } },
       // One PDF per set, fetched by any of its form numbers.
       assetCreations: {
@@ -286,13 +280,13 @@ export async function pvBundleDocs(
     select,
     orderBy: { id: "asc" },
   });
-  const fileGroup = (type: string, label: string) => {
-    const group = files.filter((f) => f.reference_type === type).map(bundleFile);
-    if (group.length) docs.push({ kind: "files", label, files: group });
+  const fileGroup = (type: string, group: BundleFileGroup, label: string) => {
+    const rows = files.filter((f) => f.reference_type === type).map(bundleFile);
+    if (rows.length) docs.push({ kind: "files", group, label, files: rows });
   };
 
-  fileGroup(PO_FILE_TYPES.invoice, "Invoice");
-  fileGroup(PO_FILE_TYPES.po, "Purchase order");
+  fileGroup(PO_FILE_TYPES.invoice, "invoice", "Invoice");
+  fileGroup(PO_FILE_TYPES.po, "po", "Purchase order");
   // The CEA only once its final signed copy is uploaded, and as that copy.
   const cea = p.capitalExpenditure;
   if (cea?.status === "COMPLETED") {
@@ -301,13 +295,15 @@ export async function pvBundleDocs(
       select,
       orderBy: { id: "asc" },
     });
-    if (signed.length) docs.push({ kind: "files", label: `Signed CEA ${cea.ceaNum}`, files: signed.map(bundleFile) });
+    if (signed.length) {
+      docs.push({ kind: "files", group: "signedCea", label: `Signed CEA ${cea.ceaNum}`, files: signed.map(bundleFile) });
+    }
   }
   for (const set of p.assetCreations) {
     const num = set.forms[0]?.formNum;
     if (num) docs.push({ kind: "assetCreation", label: `Asset creation form ${num}`, num });
   }
-  fileGroup(BANDEYRI_GSR_FILE_TYPE, "Bandeyri GSR approval");
+  fileGroup(BANDEYRI_GSR_FILE_TYPE, "bandeyriGsr", "Bandeyri GSR approval");
   if (p.priceEvaluation) {
     const num = p.priceEvaluation.evalNum;
     docs.push({ kind: "priceEval", label: `Price evaluation ${num}`, num });
@@ -316,63 +312,113 @@ export async function pvBundleDocs(
     const num = p.gsrForm.gsrFormNum;
     docs.push({ kind: "gsr", label: `GSR ${num}`, num });
   }
-  return { docs };
+  return { docs, priceEvalId: p.priceEvaluation?.id ?? null };
+}
+
+async function recurringBundle(db: BundleDb, periodId: string): Promise<PvBundle | null> {
+  const bundle = await recurringBundleDocs(db, periodId);
+  return bundle && { ...bundle, priceEvalId: null };
 }
 
 /**
- * What a PV's documents let anyone who can read the PV open, even without
- * each module's own permission: its forms, its files, and the price
- * evaluation's quotations. Null when the PV has no such documents.
+ * A PV's reference documents: its procurement's (above), or for a recurring
+ * payment the invoices, the PO, the internal memo and the agreement. Null
+ * when the PV is in neither, or has attachments of its own (those are then
+ * its reference documents).
  */
-export async function pvBundleScope(db: BundleDb, pvNum: string) {
-  const pv = await db.pV.findUnique({
-    where: { pvNum },
-    select: { id: true, procurementId: true, recurringPaymentPeriodId: true },
+export async function pvBundleDocs(
+  db: BundleDb,
+  pv: { id: string; procurementId: string | null; recurringPaymentPeriodId: string | null },
+): Promise<PvBundle | null> {
+  if (!pv.procurementId && !pv.recurringPaymentPeriodId) return null;
+  if ((await db.attachment.count({ where: { reference_type: "pv", reference_id: pv.id } })) > 0) return null;
+  if (pv.recurringPaymentPeriodId) return recurringBundle(db, pv.recurringPaymentPeriodId);
+  return pv.procurementId ? procurementBundleDocs(db, pv.procurementId) : null;
+}
+
+// Who may open a source's documents without each module's own permission:
+// a saved PV's readers, or Budget staff writing a raised request's PV.
+const sourcePermission = (source: DocsSource): Permission => ("pvNum" in source ? "pv:read" : "pv:create");
+
+// A payment request opens only what its PV is written from: the invoice and PO.
+function invoiceAndPo(bundle: PvBundle | null): PvBundle | null {
+  if (!bundle) return null;
+  const docs = bundle.docs.filter((d) => d.kind === "files" && INVOICE_AND_PO.includes(d.group));
+  return docs.length ? { docs, priceEvalId: null } : null;
+}
+
+/**
+ * A source's reference documents (lib/docs-source.ts): all of a saved PV's;
+ * a payment request's invoice and PO, once it's raised (its PO received, or
+ * the recurring payment requested). Null for none; FORBIDDEN without the
+ * source's permission.
+ */
+export async function sourceBundleDocs(db: BundleDb, session: Session, source: DocsSource): Promise<PvBundle | null> {
+  const perm = sourcePermission(source);
+  if (!hasPermission(session, perm)) throw new TRPCError({ code: "FORBIDDEN", message: `Missing permission: ${perm}` });
+  if ("pvNum" in source) {
+    const pv = await db.pV.findUnique({
+      where: { pvNum: source.pvNum },
+      select: { id: true, procurementId: true, recurringPaymentPeriodId: true },
+    });
+    return pv ? pvBundleDocs(db, pv) : null;
+  }
+  if ("periodId" in source) {
+    const period = await db.recurringPaymentPeriod.findUnique({
+      where: { id: source.periodId },
+      select: { paymentRequestedAt: true },
+    });
+    return period?.paymentRequestedAt ? invoiceAndPo(await recurringBundle(db, source.periodId)) : null;
+  }
+  const p = await db.procurement.findUnique({
+    where: "procurementId" in source ? { id: source.procurementId } : { poNum: source.poNum },
+    select: { id: true, poReceivedAt: true },
   });
-  const bundle = pv ? await pvBundleDocs(db, pv) : null;
-  if (!pv || !bundle) return null;
+  return p?.poReceivedAt ? invoiceAndPo(await procurementBundleDocs(db, p.id)) : null;
+}
+
+/** What a source opens for this user: its forms, its files and its price evaluation's quotations. */
+async function sourceScope(db: BundleDb, session: Session, source: DocsSource) {
+  if (!hasPermission(session, sourcePermission(source))) return null;
+  const bundle = await sourceBundleDocs(db, session, source);
+  if (!bundle) return null;
   const forms = new Set<string>();
   const fileIds = new Set<number>();
   for (const d of bundle.docs) {
     if (d.kind === "files") d.files.forEach((f) => fileIds.add(f.id));
     else forms.add(`${d.kind}:${d.num}`);
   }
-  const priceEvalId = bundle.docs.some((d) => d.kind === "priceEval") && pv.procurementId
-    ? ((await db.procurement.findUnique({ where: { id: pv.procurementId }, select: { priceEvaluation: { select: { id: true } } } }))
-        ?.priceEvaluation?.id ?? null)
-    : null;
-  return { forms, fileIds, priceEvalId };
+  return { forms, fileIds, priceEvalId: bundle.priceEvalId };
 }
 
 /**
- * A form's PDF data: the module's read permission, or pv:read when the form
- * is one of that PV's documents.
+ * A form's PDF data: the module's read permission, or the form is one of
+ * the reference documents it's opened through (`docsOf`).
  */
 export async function assertFormPdfAccess(
   db: BundleDb,
   session: Session,
   perm: Permission,
-  pvNum: string | undefined,
+  docsOf: DocsSource | undefined,
   form: { kind: Exclude<PvBundleDoc["kind"], "files">; num: string },
 ): Promise<void> {
   if (hasPermission(session, perm)) return;
-  if (pvNum && hasPermission(session, "pv:read")) {
-    const scope = await pvBundleScope(db, pvNum);
-    if (scope?.forms.has(`${form.kind}:${form.num}`)) return;
-  }
+  if (docsOf && (await sourceScope(db, session, docsOf))?.forms.has(`${form.kind}:${form.num}`)) return;
   throw new TRPCError({ code: "FORBIDDEN", message: `Missing permission: ${perm}` });
 }
 
 /**
- * An attachment opened from a PV's documents (app/api/attachment): one of
- * its files, or a quotation of its price evaluation. The caller checks pv:read.
+ * An attachment opened through a source's reference documents
+ * (app/api/attachment): one of its files, or a quotation of its price
+ * evaluation (with no id: the quotation listing).
  */
-export async function pvBundleAllowsAttachment(
+export async function sourceAllowsAttachment(
   db: BundleDb,
-  pvNum: string,
+  session: Session,
+  source: DocsSource,
   attachment: { id?: number; reference_type: string; reference_id: string | null },
 ): Promise<boolean> {
-  const scope = await pvBundleScope(db, pvNum);
+  const scope = await sourceScope(db, session, source);
   if (!scope) return false;
   if (attachment.id !== undefined && scope.fileIds.has(attachment.id)) return true;
   return (
@@ -380,6 +426,17 @@ export async function pvBundleAllowsAttachment(
     !!scope.priceEvalId &&
     attachment.reference_id === scope.priceEvalId
   );
+}
+
+/** The source an attachment link carries (`?pv=`, `?procurement=`, …), validated; null for none. */
+export function docsSourceFromParams(params: URLSearchParams): DocsSource | null {
+  const given = Object.entries(DOCS_SOURCE_PARAM).flatMap(([key, param]) => {
+    const value = params.get(param);
+    return value === null ? [] : [[key, value] as const];
+  });
+  if (given.length !== 1) return null;
+  const parsed = docsSourceSchema.safeParse(Object.fromEntries(given));
+  return parsed.success ? parsed.data : null;
 }
 
 /** What a new PV takes from its procurement's forms (see pvPrefillFrom). */

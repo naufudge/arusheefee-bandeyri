@@ -132,7 +132,7 @@ const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
       }
       for (const doc of data.bundle?.docs ?? []) {
         try {
-          parts.push(...(await bundlePart(queryClient, trpc, doc, pvNum, errors, skipped)));
+          parts.push(...(await bundlePart(queryClient, trpc, doc, { pvNum }, errors, skipped)));
         } catch {
           errors.push(doc.label);
         }
@@ -141,7 +141,7 @@ const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
       let finalBlob = blob;
       if (parts.length > 1) {
         try {
-          const result = await bundler.assemblePdf(parts, { pvNum });
+          const result = await bundler.assemblePdf(parts, { docsOf: { pvNum } });
           finalBlob = result.blob;
           errors.push(...result.errors);
           skipped.push(...result.skipped);

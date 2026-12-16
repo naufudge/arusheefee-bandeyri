@@ -73,13 +73,6 @@ export const isPdfAttachment = (a: AttachmentLike) =>
 export const isImageAttachment = (a: AttachmentLike) =>
   getAttachmentKind(a) === "image";
 
-/**
- * An attachment's download URL. With `pvNum` it's opened as one of that PV's
- * documents, which a PV reader may open without the module's permission.
- */
-export const attachmentUrl = (id: number, pvNum?: string) =>
-  `/api/attachment/${id}${pvNum ? `?pv=${encodeURIComponent(pvNum)}` : ""}`;
-
 /** Anything we can render inline — an iframe or an `<img>`. */
 export const isPreviewable = (a: AttachmentLike) =>
   getAttachmentKind(a) !== "other";

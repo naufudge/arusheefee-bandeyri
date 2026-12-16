@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { docsSourceSchema } from "./pv.schema";
 import { EVAL_NUM_FORMAT, VENDOR_COUNT } from "@/lib/price-eval";
 
 const staffId = z.string().cuid().optional().nullable();
@@ -65,8 +66,9 @@ export const priceEvalByNumSchema = z.object({
 });
 
 export const priceEvalPdfPayloadSchema = priceEvalByNumSchema.extend({
-  // From a PV's documents: a PV reader may open it without priceeval:read (assertFormPdfAccess).
-  pvNum: z.string().min(1).optional(),
+  // Opened as one of a PV's (or payment request's) reference documents, which
+  // their reader may open without priceeval:read (assertFormPdfAccess).
+  docsOf: docsSourceSchema.optional(),
 });
 
 export const nextEvalNumSchema = z.object({

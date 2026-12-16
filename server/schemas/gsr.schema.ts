@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { docsSourceSchema } from "./pv.schema";
 
 // Line item on a GSR form
 export const gsrItemSchema = z.object({
@@ -48,8 +49,9 @@ export const getGsrByNumSchema = z.object({
 });
 
 export const gsrPdfPayloadSchema = getGsrByNumSchema.extend({
-  // From a PV's documents: a PV reader may open it without gsr:read (assertFormPdfAccess).
-  pvNum: z.string().min(1).optional(),
+  // Opened as one of a PV's (or payment request's) reference documents, which
+  // their reader may open without gsr:read (assertFormPdfAccess).
+  docsOf: docsSourceSchema.optional(),
 });
 
 // Delete GSR

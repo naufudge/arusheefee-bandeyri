@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { requestTypeLabel } from "@/lib/asset-creation";
 import type { AssetCreationPdfData, AssetCreationPdfPerson } from "./AssetCreationPdf";
 import type { AssetCreationPdfPayload } from "./types";
+import type { DocsSource } from "@/lib/docs-source";
 
 type Staffish = {
   name: string;
@@ -72,16 +73,16 @@ export function toAssetCreationPdfData(ac: AssetCreationPdfPayload): AssetCreati
 
 /**
  * The set's PDF, from any of its form numbers. A procurement's PV bundles it
- * too (opened through `pvNum`).
+ * too (opened through `docsOf`).
  */
 export async function buildAssetCreationPdf(
   queryClient: QueryClient,
   trpc: ReturnType<typeof useTRPC>,
   formNum: string,
-  { pvNum }: { pvNum?: string } = {},
+  { docsOf }: { docsOf?: DocsSource } = {},
 ): Promise<{ blob: Blob; forms: AssetCreationPdfPayload["forms"] }> {
   const ac = await queryClient.fetchQuery(
-    trpc.assetCreation.pdfPayload.queryOptions({ formNum, pvNum }),
+    trpc.assetCreation.pdfPayload.queryOptions({ formNum, docsOf }),
   );
   const [{ renderPdfBlob }, { default: AssetCreationPdf }] = await Promise.all([
     import("@/lib/pdf-render"),

@@ -470,7 +470,7 @@ export const gsrRouter = router({
   pdfPayload: protectedProcedure
     .input(gsrPdfPayloadSchema)
     .query(async ({ ctx, input }) => {
-      await assertFormPdfAccess(ctx.prisma, ctx.session, "gsr:read", input.pvNum, { kind: "gsr", num: input.gsrFormNum });
+      await assertFormPdfAccess(ctx.prisma, ctx.session, "gsr:read", input.docsOf, { kind: "gsr", num: input.gsrFormNum });
       const gsr = await ctx.prisma.gSRForm.findUnique({
         where: { gsrFormNum: input.gsrFormNum },
         include: gsrInclude,

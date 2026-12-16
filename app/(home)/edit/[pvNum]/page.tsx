@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, AlertCircle } from "lucide-react";
 import PvForm from "@/components/pv/PvForm";
+import { ProcurementDocuments } from "@/components/pv/ProcurementDocuments";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { useHasPermission } from "@/hooks/use-permissions";
@@ -78,7 +79,15 @@ const PvEditPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
             <Skeleton className="h-[280px] w-full rounded-md" />
           </div>
         ) : pvDetails ? (
-          <PvForm pv={pvDetails} />
+          <>
+            <PvForm pv={pvDetails} />
+            {/* A procurement or recurring payment PV's invoice and PO to work from. */}
+            {(pvDetails.procurementId || pvDetails.recurringPaymentPeriodId) && (
+              <div className="mt-10">
+                <ProcurementDocuments pvNum={pvDetails.pvNum} invoiceAndPoOnly viewerClassName="h-[70vh]" />
+              </div>
+            )}
+          </>
         ) : (
           <div className="rounded-md border bg-card p-12 text-center">
             <AlertCircle className="mx-auto size-10 text-muted-foreground/60" />

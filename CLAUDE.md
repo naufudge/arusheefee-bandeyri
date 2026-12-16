@@ -15,7 +15,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
     - an assignee check; or
     - for reads that span modules (global search), each module's read permission, checked before that module is queried;
     - for a picker list another module's forms need (e.g. `stock.options` for GSR lines), each permission that may use it.
-    - for a PV's documents (its procurement's or recurring payment's forms and files), `pv:read` plus the document being in that PV's list (`pvBundleScope` in `server/lib/procurement.ts`).
+    - for a PV's reference documents (its procurement's or recurring payment's forms and files), the source's permission plus the document being in its list (`sourceScope` in `server/lib/procurement.ts`): `pv:read` for a saved PV (all of them), `pv:create` for a raised payment request whose PV is being created (its invoice and PO only).
 
     Never use `publicProcedure` for data.
   - API routes (`app/api/**`) check `auth()` and `hasPermission` before doing anything.

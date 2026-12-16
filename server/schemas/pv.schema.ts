@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DocsSource } from "@/lib/docs-source";
 
 // GL Detail schema
 export const glDetailSchema = z.object({
@@ -118,6 +119,14 @@ export const pvProcurementPrefillSchema = z.union([
 ]);
 
 export const pvRecurringPrefillSchema = z.object({ periodId: z.string().min(1).max(50) });
+
+// Whose reference documents (lib/docs-source.ts): a saved PV's, or a payment
+// request's while its PV is being created.
+export const docsSourceSchema = z.union([
+  z.object({ pvNum: z.string().min(1).max(50) }),
+  ...pvProcurementPrefillSchema.options,
+  pvRecurringPrefillSchema,
+]) satisfies z.ZodType<DocsSource>;
 
 // Delete PV
 export const deletePvSchema = z.object({

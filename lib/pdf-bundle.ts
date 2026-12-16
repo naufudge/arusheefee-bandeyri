@@ -1,5 +1,6 @@
 import { PDFDocument, type PDFImage } from "pdf-lib";
-import { attachmentUrl, getAttachmentKind } from "@/lib/attachment-kind";
+import { getAttachmentKind } from "@/lib/attachment-kind";
+import { attachmentUrl, type DocsSource } from "@/lib/docs-source";
 
 export type AttachmentMeta = {
   id: number;
@@ -24,8 +25,12 @@ export type AssembledPdf = BundleResult & {
   sections: BundleSection[];
 };
 
-/** `pvNum`: the bundle is a PV's documents, opened through that PV. */
-export type BundleOptions = { pvNum?: string };
+export type BundleOptions = {
+  /** The bundle is a PV's (or payment request's) reference documents, opened through it. */
+  docsOf?: DocsSource;
+  /** Called as each attachment starts loading, for a progress display. */
+  onFile?: (name: string) => void;
+};
 
 /** A4 in PDF points. */
 const A4_WIDTH = 595.28;
@@ -211,7 +216,7 @@ async function appendAttachments(
   attachments: AttachmentMeta[],
   errors: string[],
   skipped: string[],
-  pvNum?: string,
+  { docsOf, onFile }: BundleOptions,
 ) {
   const label = (a: AttachmentMeta) =>
     a.originalName ?? `attachment ${a.id}`;
@@ -225,8 +230,9 @@ async function appendAttachments(
       skipped.push(label(att));
       continue;
     }
+    onFile?.(label(att));
     try {
-      const res = await fetch(attachmentUrl(att.id, pvNum));
+      const res = await fetch(attachmentUrl(att.id, docsOf));
       if (!res.ok) {
         errors.push(label(att));
         continue;
@@ -258,7 +264,7 @@ export type BundlePart =
  */
 export async function assemblePdf(
   parts: BundlePart[],
-  { pvNum }: BundleOptions = {},
+  options: BundleOptions = {},
 ): Promise<AssembledPdf> {
   const errors: string[] = [];
   const skipped: string[] = [];
@@ -274,7 +280,7 @@ export async function assemblePdf(
   for (const part of baseIsDoc ? rest : parts) {
     const start = doc.getPageCount();
     if ("attachments" in part) {
-      await appendAttachments(doc, part.attachments, errors, skipped, pvNum);
+      await appendAttachments(doc, part.attachments, errors, skipped, options);
     } else {
       const src = await PDFDocument.load(await part.blob.arrayBuffer());
       const pages = await doc.copyPages(src, src.getPageIndices());

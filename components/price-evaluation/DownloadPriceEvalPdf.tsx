@@ -8,6 +8,7 @@ import { useTRPC } from "@/lib/trpc";
 import { useToast } from "@/hooks/use-toast";
 import type { PriceEvalPdfData, PriceEvalPdfPerson } from "./PriceEvaluationPdf";
 import type { BundleResult } from "@/lib/pdf-bundle";
+import { docsSourceQuery, type DocsSource } from "@/lib/docs-source";
 
 type Staffish = {
   name: string;
@@ -27,16 +28,16 @@ const person = (s: Staffish, signature: string | null): PriceEvalPdfPerson => ({
 /**
  * The evaluation's PDF with its quotations after it (PDFs page-for-page,
  * images one page each). A procurement's PV bundles it too (opened through
- * `pvNum`).
+ * `docsOf`).
  */
 export async function buildPriceEvalPdf(
   queryClient: QueryClient,
   trpc: ReturnType<typeof useTRPC>,
   evalNum: string,
-  { pvNum }: { pvNum?: string } = {},
+  { docsOf }: { docsOf?: DocsSource } = {},
 ): Promise<BundleResult> {
   const pe = await queryClient.fetchQuery(
-    trpc.priceEval.pdfPayload.queryOptions({ evalNum, pvNum }),
+    trpc.priceEval.pdfPayload.queryOptions({ evalNum, docsOf }),
   );
   const data: PriceEvalPdfData = {
     evalNum: pe.evalNum,
@@ -67,7 +68,7 @@ export async function buildPriceEvalPdf(
   // Non-fatal: without the quotations the form itself still comes back.
   try {
     const res = await fetch(
-      `/api/attachment?referenceType=price_evaluation&referenceId=${pe.id}${pvNum ? `&pv=${encodeURIComponent(pvNum)}` : ""}`,
+      `/api/attachment?referenceType=price_evaluation&referenceId=${pe.id}${docsOf ? `&${docsSourceQuery(docsOf)}` : ""}`,
     );
     if (res.ok) {
       const { attachments } = (await res.json()) as {
@@ -75,7 +76,7 @@ export async function buildPriceEvalPdf(
       };
       if (attachments.length > 0) {
         const { bundleAttachmentsIntoPdf } = await import("@/lib/pdf-bundle");
-        return await bundleAttachmentsIntoPdf(blob, attachments, { pvNum });
+        return await bundleAttachmentsIntoPdf(blob, attachments, { docsOf });
       }
     }
   } catch {

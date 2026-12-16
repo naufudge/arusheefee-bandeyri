@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
 import { deleteFile, getFileStream } from "@/lib/sharepoint";
 import {
   checkAttachmentAccess,
@@ -12,7 +11,7 @@ import {
   StageFileRefusal,
   stageFileRemoved,
 } from "@/server/lib/attachment-policy";
-import { pvBundleAllowsAttachment } from "@/server/lib/procurement";
+import { docsSourceFromParams, sourceAllowsAttachment } from "@/server/lib/procurement";
 
 // The reference types this route serves are those in
 // server/lib/attachment-policy.ts. Rows of any other type (signatures, …)
@@ -44,11 +43,11 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   const refusal = await checkAttachmentAccess(session, attachment.reference_type, attachment.reference_id, "read");
-  // Opened from a PV's documents (?pv=): a PV reader may open those.
-  const pvNum = request.nextUrl.searchParams.get("pv");
-  const viaPv =
-    !!refusal && !!pvNum && hasPermission(session, "pv:read") && (await pvBundleAllowsAttachment(prisma, pvNum, attachment));
-  if (refusal && !viaPv) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
+  // Opened as a PV's (or payment request's) reference document (?pv=, …):
+  // their reader may open those (sourceAllowsAttachment).
+  const source = refusal ? docsSourceFromParams(request.nextUrl.searchParams) : null;
+  const viaDocs = !!source && (await sourceAllowsAttachment(prisma, session, source, attachment));
+  if (refusal && !viaDocs) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
 
   try {
     const stream = await getFileStream(attachment.sharepointFileName);

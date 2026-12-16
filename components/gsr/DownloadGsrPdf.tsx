@@ -6,6 +6,7 @@ import { useTRPC } from "@/lib/trpc";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { RequisitionData } from "@/components/gsr/RequisitionFormPdf";
+import type { DocsSource } from "@/lib/docs-source";
 
 interface DownloadGsrPdfProps {
   gsrFormNum: string;
@@ -72,15 +73,15 @@ function transformToRequisition(g: any): RequisitionData {
   };
 }
 
-/** The GSR's PDF. A procurement's PV bundles it too (opened through `pvNum`). */
+/** The GSR's PDF. A procurement's PV bundles it too (opened through `docsOf`). */
 export async function buildGsrPdf(
   queryClient: QueryClient,
   trpc: ReturnType<typeof useTRPC>,
   gsrFormNum: string,
-  { pvNum }: { pvNum?: string } = {},
+  { docsOf }: { docsOf?: DocsSource } = {},
 ): Promise<Blob> {
   const data = await queryClient.fetchQuery(
-    trpc.gsr.pdfPayload.queryOptions({ gsrFormNum, pvNum }),
+    trpc.gsr.pdfPayload.queryOptions({ gsrFormNum, docsOf }),
   );
   const [{ renderPdfBlob }, { default: RequisitionFormPdf }] =
     await Promise.all([

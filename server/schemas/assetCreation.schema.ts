@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { docsSourceSchema } from "./pv.schema";
 import { FORM_NUM_FORMAT, MAX_FORMS } from "@/lib/asset-creation";
 import { assetClassByCode } from "@/lib/asset-classes";
 
@@ -84,8 +85,9 @@ export const assetCreationByNumSchema = z.object({
 });
 
 export const assetCreationPdfPayloadSchema = assetCreationByNumSchema.extend({
-  // From a PV's documents: a PV reader may open it without assetcreation:read (assertFormPdfAccess).
-  pvNum: z.string().min(1).optional(),
+  // Opened as one of a PV's (or payment request's) reference documents, which
+  // their reader may open without assetcreation:read (assertFormPdfAccess).
+  docsOf: docsSourceSchema.optional(),
 });
 
 export const nextFormNumsSchema = z.object({

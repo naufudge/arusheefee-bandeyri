@@ -414,7 +414,7 @@ export const assetCreationRouter = router({
   pdfPayload: protectedProcedure
     .input(assetCreationPdfPayloadSchema)
     .query(async ({ ctx, input }) => {
-      await assertFormPdfAccess(ctx.prisma, ctx.session, "assetcreation:read", input.pvNum, {
+      await assertFormPdfAccess(ctx.prisma, ctx.session, "assetcreation:read", input.docsOf, {
         kind: "assetCreation",
         num: input.formNum,
       });

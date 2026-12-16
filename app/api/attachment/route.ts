@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
 import {
   buildSharePointFileName,
   deleteFile,
@@ -16,7 +15,7 @@ import {
   sniffFileType,
   stageFileAdded,
 } from "@/server/lib/attachment-policy";
-import { pvBundleAllowsAttachment } from "@/server/lib/procurement";
+import { docsSourceFromParams, sourceAllowsAttachment } from "@/server/lib/procurement";
 
 // Which reference types this route serves, and who may use them, is in
 // server/lib/attachment-policy.ts. Anything else (signatures, …) has its
@@ -147,14 +146,13 @@ export async function GET(request: NextRequest) {
   }
   // PO files are only ever listed per procurement (checked in the policy).
   const refusal = await checkAttachmentAccess(session, referenceType, referenceId, "read");
-  // From a PV's documents (?pv=): its price evaluation's quotations.
-  const pvNum = searchParams.get("pv");
-  const viaPv =
-    !!refusal &&
-    !!pvNum &&
-    hasPermission(session, "pv:read") &&
-    (await pvBundleAllowsAttachment(prisma, pvNum, { reference_type: referenceType, reference_id: referenceId }));
-  if (refusal && !viaPv) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
+  // Through a PV's (or payment request's) reference documents (?pv=, …):
+  // its price evaluation's quotations.
+  const source = refusal ? docsSourceFromParams(searchParams) : null;
+  const viaDocs =
+    !!source &&
+    (await sourceAllowsAttachment(prisma, session, source, { reference_type: referenceType, reference_id: referenceId }));
+  if (refusal && !viaDocs) return NextResponse.json({ error: refusal.error }, { status: refusal.status });
 
   const attachments = await prisma.attachment.findMany({
     where: {

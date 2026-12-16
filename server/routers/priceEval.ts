@@ -415,7 +415,7 @@ export const priceEvalRouter = router({
   pdfPayload: protectedProcedure
     .input(priceEvalPdfPayloadSchema)
     .query(async ({ ctx, input }) => {
-      await assertFormPdfAccess(ctx.prisma, ctx.session, "priceeval:read", input.pvNum, { kind: "priceEval", num: input.evalNum });
+      await assertFormPdfAccess(ctx.prisma, ctx.session, "priceeval:read", input.docsOf, { kind: "priceEval", num: input.evalNum });
       const pe = await findWithChildren(ctx.prisma, input.evalNum);
       const signed = (at: Date | null, staffId: string | null) =>
         at && staffId ? getSignatureDataUrl(ctx.prisma, staffId) : Promise.resolve(null);

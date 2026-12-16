@@ -6,6 +6,7 @@ import {
   periodLabel,
   requiredDocsMissing,
 } from "@/lib/recurring-payment";
+import type { BundleFileGroup } from "@/lib/docs-source";
 import type { PvBundleDoc } from "./procurement";
 
 type Tx = Prisma.TransactionClient;
@@ -217,16 +218,16 @@ export async function recurringBundleDocs(
     orderBy: { id: "asc" },
   });
   const docs: PvBundleDoc[] = [];
-  const group = (type: string, label: string) => {
+  const group = (type: string, fileGroup: BundleFileGroup, label: string) => {
     const rows: BundleFile[] = files
       .filter((f) => f.reference_type === type)
       .map(({ id, mimeType, originalName, description }) => ({ id, mimeType, originalName, description }));
-    if (rows.length) docs.push({ kind: "files", label, files: rows });
+    if (rows.length) docs.push({ kind: "files", group: fileGroup, label, files: rows });
   };
-  group(RECURRING_FILE_TYPES.invoice, "Invoice");
-  group(RECURRING_FILE_TYPES.po, "Purchase order");
-  group(RECURRING_FILE_TYPES.memo, "Internal memo");
-  group(RECURRING_FILE_TYPES.agreement, "Agreement");
+  group(RECURRING_FILE_TYPES.invoice, "invoice", "Invoice");
+  group(RECURRING_FILE_TYPES.po, "po", "Purchase order");
+  group(RECURRING_FILE_TYPES.memo, "memo", "Internal memo");
+  group(RECURRING_FILE_TYPES.agreement, "agreement", "Agreement");
   return { docs };
 }
 
