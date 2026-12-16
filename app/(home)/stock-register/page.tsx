@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { AlertTriangle, Boxes, CalendarCheck, ClipboardList, Download, PackageX, Plus, Search as SearchIcon } from "lucide-react";
+import { AlertTriangle, Boxes, CalendarCheck, ClipboardList, Download, PackageX, Plus, Search as SearchIcon, SquarePen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,6 +28,7 @@ const StockRegisterPage = () => {
   const queryClient = useQueryClient();
   const hasAccess = useHasPermission(PERMISSIONS.STOCK_READ);
   const canCreate = useHasPermission(PERMISSIONS.STOCK_CREATE);
+  const canUpdate = useHasPermission(PERMISSIONS.STOCK_UPDATE);
   const canImport = useHasPermission(PERMISSIONS.STOCK_IMPORT);
   const canExport = useHasPermission(PERMISSIONS.STOCK_EXPORT);
 
@@ -195,8 +196,8 @@ const StockRegisterPage = () => {
                   <th className="h-9 px-4 font-medium sm:px-5">Item</th>
                   <th className="hidden h-9 w-48 px-3 font-medium sm:table-cell">Level</th>
                   <th className="h-9 px-3 text-right font-medium">On hand</th>
-                  <th className="hidden h-9 px-3 text-right font-medium md:table-cell">Reorder at</th>
-                  <th className="hidden h-9 px-4 text-right font-medium lg:table-cell sm:px-5">Last movement</th>
+                  <th className="hidden h-9 px-3 text-right font-medium lg:table-cell">Last movement</th>
+                  {canUpdate && <th className="h-9 w-12 px-4 sm:px-5" aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -214,12 +215,27 @@ const StockRegisterPage = () => {
                       <StockLevelMeter quantity={i.quantity} reorderLevel={i.reorderLevel} />
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums">{qty(i.quantity)}</td>
-                    <td className="hidden px-3 py-2.5 text-right font-mono tabular-nums text-muted-foreground md:table-cell">
-                      {i.reorderLevel ?? "—"}
-                    </td>
-                    <td className="hidden px-4 py-2.5 text-right text-xs tabular-nums text-muted-foreground lg:table-cell sm:px-5">
+                    <td className="hidden px-3 py-2.5 text-right text-xs tabular-nums text-muted-foreground lg:table-cell">
                       {i.lastMovedAt ? format(new Date(i.lastMovedAt), "d MMM yyyy") : "—"}
                     </td>
+                    {canUpdate && (
+                      <td className="px-4 py-2.5 text-right sm:px-5">
+                        {/* z-10 lifts the button above the row link's overlay. */}
+                        <StockItemDialog
+                          item={i}
+                          trigger={
+                            <button
+                              type="button"
+                              aria-label={`Edit ${i.name}`}
+                              title="Edit"
+                              className="relative z-10 inline-flex align-middle text-muted-foreground transition hover:text-blue-600"
+                            >
+                              <SquarePen className="size-4" />
+                            </button>
+                          }
+                        />
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
