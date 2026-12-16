@@ -1,5 +1,5 @@
 import { PDFDocument, type PDFImage } from "pdf-lib";
-import { getAttachmentKind } from "@/lib/attachment-kind";
+import { attachmentUrl, getAttachmentKind } from "@/lib/attachment-kind";
 
 export type AttachmentMeta = {
   id: number;
@@ -15,6 +15,17 @@ export type BundleResult = {
   /** Attachments we never attempt — .docx, .xlsx, .zip and friends. */
   skipped: string[];
 };
+
+/** Where a part starts in an assembled PDF (1-based page). */
+export type BundleSection = { label: string; page: number };
+
+export type AssembledPdf = BundleResult & {
+  /** One per part that added pages, in order. */
+  sections: BundleSection[];
+};
+
+/** `pvNum`: the bundle is a PV's documents, opened through that PV. */
+export type BundleOptions = { pvNum?: string };
 
 /** A4 in PDF points. */
 const A4_WIDTH = 595.28;
@@ -200,6 +211,7 @@ async function appendAttachments(
   attachments: AttachmentMeta[],
   errors: string[],
   skipped: string[],
+  pvNum?: string,
 ) {
   const label = (a: AttachmentMeta) =>
     a.originalName ?? `attachment ${a.id}`;
@@ -214,7 +226,7 @@ async function appendAttachments(
       continue;
     }
     try {
-      const res = await fetch(`/api/attachment/${att.id}`);
+      const res = await fetch(attachmentUrl(att.id, pvNum));
       if (!res.ok) {
         errors.push(label(att));
         continue;
@@ -244,24 +256,31 @@ export type BundlePart =
  * can't go in is noted and skipped; a rendered document that won't load
  * throws, since the bundle would be missing a main page.
  */
-export async function assemblePdf(parts: BundlePart[]): Promise<BundleResult> {
+export async function assemblePdf(
+  parts: BundlePart[],
+  { pvNum }: BundleOptions = {},
+): Promise<AssembledPdf> {
   const errors: string[] = [];
   const skipped: string[] = [];
+  const sections: BundleSection[] = [];
   // The first document is the base, so its title and metadata carry over.
   const [first, ...rest] = parts;
   const baseIsDoc = !!first && "blob" in first;
   const doc = baseIsDoc
     ? await PDFDocument.load(await first.blob.arrayBuffer())
     : await PDFDocument.create();
+  if (baseIsDoc && doc.getPageCount() > 0) sections.push({ label: first.label, page: 1 });
 
   for (const part of baseIsDoc ? rest : parts) {
+    const start = doc.getPageCount();
     if ("attachments" in part) {
-      await appendAttachments(doc, part.attachments, errors, skipped);
-      continue;
+      await appendAttachments(doc, part.attachments, errors, skipped, pvNum);
+    } else {
+      const src = await PDFDocument.load(await part.blob.arrayBuffer());
+      const pages = await doc.copyPages(src, src.getPageIndices());
+      pages.forEach((p) => doc.addPage(p));
     }
-    const src = await PDFDocument.load(await part.blob.arrayBuffer());
-    const pages = await doc.copyPages(src, src.getPageIndices());
-    pages.forEach((p) => doc.addPage(p));
+    if (doc.getPageCount() > start) sections.push({ label: part.label, page: start + 1 });
   }
 
   const bytes = await doc.save();
@@ -269,6 +288,7 @@ export async function assemblePdf(parts: BundlePart[]): Promise<BundleResult> {
     blob: new Blob([bytes as BlobPart], { type: "application/pdf" }),
     errors,
     skipped,
+    sections,
   };
 }
 
@@ -289,6 +309,7 @@ export async function assemblePdf(parts: BundlePart[]): Promise<BundleResult> {
 export async function bundleAttachmentsIntoPdf(
   baseBlob: Blob,
   attachments: AttachmentMeta[],
+  options: BundleOptions = {},
 ): Promise<BundleResult> {
   if (!attachments.some((a) => getAttachmentKind(a) !== "other")) {
     return {
@@ -297,10 +318,13 @@ export async function bundleAttachmentsIntoPdf(
       skipped: attachments.map((a) => a.originalName ?? `attachment ${a.id}`),
     };
   }
-  return assemblePdf([
-    { label: "document", blob: baseBlob },
-    { label: "attachments", attachments },
-  ]);
+  return assemblePdf(
+    [
+      { label: "document", blob: baseBlob },
+      { label: "attachments", attachments },
+    ],
+    options,
+  );
 }
 
 /** One line for a toast saying what a bundle left out, or null. */

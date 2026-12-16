@@ -83,6 +83,11 @@ export const assetCreationByNumSchema = z.object({
   formNum: z.string().min(1),
 });
 
+export const assetCreationPdfPayloadSchema = assetCreationByNumSchema.extend({
+  // From a PV's documents: a PV reader may open it without assetcreation:read (assertFormPdfAccess).
+  pvNum: z.string().min(1).optional(),
+});
+
 export const nextFormNumsSchema = z.object({
   count: z.number().int().min(1).max(MAX_FORMS),
 });

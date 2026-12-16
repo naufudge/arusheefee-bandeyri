@@ -1,11 +1,12 @@
 import { router, protectedProcedure, permissionProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
 import type { PrismaClient } from "@prisma/client";
-import { assertGsrFitsProcurement, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
+import { assertFormPdfAccess, assertGsrFitsProcurement, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
 import {
   createGsrSchema,
   updateGsrSchema,
   getGsrByNumSchema,
+  gsrPdfPayloadSchema,
   deleteGsrSchema,
   gsrWorkflowActionSchema,
   rejectGsrSchema,
@@ -466,9 +467,10 @@ export const gsrRouter = router({
   // signatory whose stage has been approved. Pre-fetching server-side keeps
   // SharePoint URLs out of the browser and avoids react-pdf doing blocking
   // HTTP during render.
-  pdfPayload: permissionProcedure("gsr:read")
-    .input(getGsrByNumSchema)
+  pdfPayload: protectedProcedure
+    .input(gsrPdfPayloadSchema)
     .query(async ({ ctx, input }) => {
+      await assertFormPdfAccess(ctx.prisma, ctx.session, "gsr:read", input.pvNum, { kind: "gsr", num: input.gsrFormNum });
       const gsr = await ctx.prisma.gSRForm.findUnique({
         where: { gsrFormNum: input.gsrFormNum },
         include: gsrInclude,

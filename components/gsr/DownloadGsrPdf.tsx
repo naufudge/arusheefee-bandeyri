@@ -72,14 +72,15 @@ function transformToRequisition(g: any): RequisitionData {
   };
 }
 
-/** The GSR's PDF. A procurement's PV bundles it too. */
+/** The GSR's PDF. A procurement's PV bundles it too (opened through `pvNum`). */
 export async function buildGsrPdf(
   queryClient: QueryClient,
   trpc: ReturnType<typeof useTRPC>,
   gsrFormNum: string,
+  { pvNum }: { pvNum?: string } = {},
 ): Promise<Blob> {
   const data = await queryClient.fetchQuery(
-    trpc.gsr.pdfPayload.queryOptions({ gsrFormNum }),
+    trpc.gsr.pdfPayload.queryOptions({ gsrFormNum, pvNum }),
   );
   const [{ renderPdfBlob }, { default: RequisitionFormPdf }] =
     await Promise.all([

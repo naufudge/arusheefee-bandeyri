@@ -70,14 +70,18 @@ export function toAssetCreationPdfData(ac: AssetCreationPdfPayload): AssetCreati
   };
 }
 
-/** The set's PDF, from any of its form numbers. A procurement's PV bundles it too. */
+/**
+ * The set's PDF, from any of its form numbers. A procurement's PV bundles it
+ * too (opened through `pvNum`).
+ */
 export async function buildAssetCreationPdf(
   queryClient: QueryClient,
   trpc: ReturnType<typeof useTRPC>,
   formNum: string,
+  { pvNum }: { pvNum?: string } = {},
 ): Promise<{ blob: Blob; forms: AssetCreationPdfPayload["forms"] }> {
   const ac = await queryClient.fetchQuery(
-    trpc.assetCreation.pdfPayload.queryOptions({ formNum }),
+    trpc.assetCreation.pdfPayload.queryOptions({ formNum, pvNum }),
   );
   const [{ renderPdfBlob }, { default: AssetCreationPdf }] = await Promise.all([
     import("@/lib/pdf-render"),

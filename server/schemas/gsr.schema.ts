@@ -47,6 +47,11 @@ export const getGsrByNumSchema = z.object({
   gsrFormNum: z.string().min(1),
 });
 
+export const gsrPdfPayloadSchema = getGsrByNumSchema.extend({
+  // From a PV's documents: a PV reader may open it without gsr:read (assertFormPdfAccess).
+  pvNum: z.string().min(1).optional(),
+});
+
 // Delete GSR
 export const deleteGsrSchema = z.object({
   gsrFormNum: z.string().min(1),

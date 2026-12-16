@@ -10,6 +10,7 @@ import {
   createPriceEvalSchema,
   updatePriceEvalSchema,
   priceEvalByNumSchema,
+  priceEvalPdfPayloadSchema,
   nextEvalNumSchema,
   budgetCheckSchema,
   rejectPriceEvalSchema,
@@ -18,7 +19,7 @@ import {
 import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getGstRate } from "../lib/settings";
-import { assertProcurementSlot, procurementBackLink } from "../lib/procurement";
+import { assertFormPdfAccess, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
 import {
   SINGLE_QUOTE_LIMIT,
   STAGE_ROLE,
@@ -411,9 +412,10 @@ export const priceEvalRouter = router({
     }),
 
   // Record plus each signatory's signature, included only once they've signed.
-  pdfPayload: permissionProcedure("priceeval:read")
-    .input(priceEvalByNumSchema)
+  pdfPayload: protectedProcedure
+    .input(priceEvalPdfPayloadSchema)
     .query(async ({ ctx, input }) => {
+      await assertFormPdfAccess(ctx.prisma, ctx.session, "priceeval:read", input.pvNum, { kind: "priceEval", num: input.evalNum });
       const pe = await findWithChildren(ctx.prisma, input.evalNum);
       const signed = (at: Date | null, staffId: string | null) =>
         at && staffId ? getSignatureDataUrl(ctx.prisma, staffId) : Promise.resolve(null);

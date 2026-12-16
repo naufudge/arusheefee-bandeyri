@@ -64,6 +64,11 @@ export const priceEvalByNumSchema = z.object({
   evalNum: z.string().min(1),
 });
 
+export const priceEvalPdfPayloadSchema = priceEvalByNumSchema.extend({
+  // From a PV's documents: a PV reader may open it without priceeval:read (assertFormPdfAccess).
+  pvNum: z.string().min(1).optional(),
+});
+
 export const nextEvalNumSchema = z.object({
   year: z.number().int().min(2000).max(2100),
 });

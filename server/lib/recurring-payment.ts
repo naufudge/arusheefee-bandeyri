@@ -195,15 +195,12 @@ type BundleFile = { id: number; mimeType: string | null; originalName: string | 
 
 /**
  * A recurring payment PV's reference documents, in print order: invoices,
- * the PO, the internal memo, the agreement. Only what the user may read is
- * listed (the attachment rules); the rest are named in `withheld`.
+ * the PO, the internal memo, the agreement.
  */
 export async function recurringBundleDocs(
   db: Pick<PrismaClient, "recurringPaymentPeriod" | "attachment">,
   periodId: string,
-  // The attachment read rule (passed in: attachment-policy imports this file).
-  canRead: (type: string, referenceId: string) => Promise<boolean>,
-): Promise<{ docs: PvBundleDoc[]; withheld: string[] } | null> {
+): Promise<{ docs: PvBundleDoc[] } | null> {
   const period = await db.recurringPaymentPeriod.findUnique({
     where: { id: periodId },
     select: { id: true, recurringPaymentId: true },
@@ -219,27 +216,18 @@ export async function recurringBundleDocs(
     select: { id: true, mimeType: true, originalName: true, description: true, reference_type: true },
     orderBy: { id: "asc" },
   });
-  const has = (type: string) => files.some((f) => f.reference_type === type);
-  const periodOk =
-    PERIOD_FILE_TYPES.some(has) && (await canRead(RECURRING_FILE_TYPES.invoice, period.id));
-  const agreementOk =
-    has(RECURRING_FILE_TYPES.agreement) && (await canRead(RECURRING_FILE_TYPES.agreement, period.recurringPaymentId));
-
   const docs: PvBundleDoc[] = [];
-  const withheld: string[] = [];
-  const group = (type: string, label: string, ok: boolean) => {
+  const group = (type: string, label: string) => {
     const rows: BundleFile[] = files
       .filter((f) => f.reference_type === type)
       .map(({ id, mimeType, originalName, description }) => ({ id, mimeType, originalName, description }));
-    if (!rows.length) return;
-    if (ok) docs.push({ kind: "files", label, files: rows });
-    else withheld.push(label);
+    if (rows.length) docs.push({ kind: "files", label, files: rows });
   };
-  group(RECURRING_FILE_TYPES.invoice, "Invoice", periodOk);
-  group(RECURRING_FILE_TYPES.po, "Purchase order", periodOk);
-  group(RECURRING_FILE_TYPES.memo, "Internal memo", periodOk);
-  group(RECURRING_FILE_TYPES.agreement, "Agreement", agreementOk);
-  return { docs, withheld };
+  group(RECURRING_FILE_TYPES.invoice, "Invoice");
+  group(RECURRING_FILE_TYPES.po, "Purchase order");
+  group(RECURRING_FILE_TYPES.memo, "Internal memo");
+  group(RECURRING_FILE_TYPES.agreement, "Agreement");
+  return { docs };
 }
 
 /**

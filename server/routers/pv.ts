@@ -827,8 +827,8 @@ export const pvRouter = router({
     }),
 
   // A procurement or recurring payment PV's reference documents, in print
-  // order, limited to what the user may read (server/lib/procurement.ts
-  // pvBundleDocs). Null for a PV in neither, or one with attachments of its own.
+  // order, all of them (server/lib/procurement.ts pvBundleDocs). Null for a
+  // PV in neither, or one with attachments of its own.
   referenceDocs: permissionProcedure("pv:read")
     .input(getPvByNumSchema)
     .query(async ({ ctx, input }) => {
@@ -837,7 +837,7 @@ export const pvRouter = router({
         select: { id: true, procurementId: true, recurringPaymentPeriodId: true },
       });
       if (!pv) throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
-      return pvBundleDocs(ctx.prisma, ctx.session, pv);
+      return pvBundleDocs(ctx.prisma, pv);
     }),
 
   // What a new PV takes from a recurring payment period: its PV template,
@@ -896,7 +896,7 @@ export const pvRouter = router({
 
       // A procurement's or recurring payment's PV prints with its documents
       // after it, unless it has attachments of its own.
-      const bundle = await pvBundleDocs(ctx.prisma, ctx.session, pv);
+      const bundle = await pvBundleDocs(ctx.prisma, pv);
 
       return {
         ...pv,

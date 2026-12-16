@@ -10,6 +10,7 @@ import {
   createAssetCreationSchema,
   updateAssetCreationSchema,
   assetCreationByNumSchema,
+  assetCreationPdfPayloadSchema,
   nextFormNumsSchema,
   sapUpdateSchema,
   rejectAssetCreationSchema,
@@ -17,7 +18,7 @@ import {
 import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getAssetCoding } from "../lib/settings";
-import { assertProcurementSlot, procurementBackLink } from "../lib/procurement";
+import { assertFormPdfAccess, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
 import { addRegisterEntries, lockPoReceived, registerPrefix, REGISTER_CATEGORY_INCOMPLETE } from "../lib/asset-register";
 import {
   STAGE_ROLE,
@@ -410,9 +411,13 @@ export const assetCreationRouter = router({
 
   // The set plus each signatory's signature, included only once they've
   // signed.
-  pdfPayload: permissionProcedure("assetcreation:read")
-    .input(assetCreationByNumSchema)
+  pdfPayload: protectedProcedure
+    .input(assetCreationPdfPayloadSchema)
     .query(async ({ ctx, input }) => {
+      await assertFormPdfAccess(ctx.prisma, ctx.session, "assetcreation:read", input.pvNum, {
+        kind: "assetCreation",
+        num: input.formNum,
+      });
       const ac = await ctx.prisma.assetCreation.findFirst({
         where: { forms: { some: { formNum: input.formNum } } },
         include: baseInclude,

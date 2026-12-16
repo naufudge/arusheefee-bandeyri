@@ -3,12 +3,10 @@
 import React, { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { useTRPC } from "@/lib/trpc";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { inferRouterOutputs } from "@trpc/server";
+import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import type { PvValues } from "@/schemas/PvSchema";
 import type { AttachmentMeta, BundlePart } from "@/lib/pdf-bundle";
-import type { AppRouter } from "@/server/routers/_app";
 
 interface DownloadPdfProps {
   pvNum: string;
@@ -82,26 +80,6 @@ function transformToPv(pv: any): PvValues {
   };
 }
 
-type BundleDoc = NonNullable<
-  inferRouterOutputs<AppRouter>["pv"]["pdfPayload"]["bundle"]
->["docs"][number];
-
-/** One procurement document as bundle parts, built as its own download builds it. */
-async function bundlePart(
-  queryClient: QueryClient,
-  trpc: ReturnType<typeof useTRPC>,
-  doc: BundleDoc,
-  errors: string[],
-  skipped: string[],
-): Promise<BundlePart[]> {
-  if (doc.kind === "files") return [{ label: doc.label, attachments: doc.files }];
-  const { buildProcurementDocPdf } = await import("@/components/pv/procurement-docs");
-  const result = await buildProcurementDocPdf(queryClient, trpc, doc);
-  errors.push(...result.errors);
-  skipped.push(...result.skipped);
-  return [{ label: doc.label, blob: result.blob }];
-}
-
 const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -120,11 +98,12 @@ const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
       });
       const pv = transformToPv(data);
 
-      const [{ renderPdfBlob }, { default: PrintViewPdf }, bundler] =
+      const [{ renderPdfBlob }, { default: PrintViewPdf }, bundler, { bundlePart }] =
         await Promise.all([
           import("@/lib/pdf-render"),
           import("@/components/pv/PrintViewPdf"),
           import("@/lib/pdf-bundle"),
+          import("@/components/pv/procurement-docs"),
         ]);
 
       const blob = await renderPdfBlob(<PrintViewPdf pv={pv} />);
@@ -153,7 +132,7 @@ const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
       }
       for (const doc of data.bundle?.docs ?? []) {
         try {
-          parts.push(...(await bundlePart(queryClient, trpc, doc, errors, skipped)));
+          parts.push(...(await bundlePart(queryClient, trpc, doc, pvNum, errors, skipped)));
         } catch {
           errors.push(doc.label);
         }
@@ -162,7 +141,7 @@ const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
       let finalBlob = blob;
       if (parts.length > 1) {
         try {
-          const result = await bundler.assemblePdf(parts);
+          const result = await bundler.assemblePdf(parts, { pvNum });
           finalBlob = result.blob;
           errors.push(...result.errors);
           skipped.push(...result.skipped);
@@ -171,17 +150,8 @@ const DownloadPdf: React.FC<DownloadPdfProps> = ({ pvNum }) => {
         }
       }
 
-      const notes = [bundler.bundleNotes({ errors, skipped })];
-      const withheld = data.bundle?.withheld ?? [];
-      if (withheld.length > 0) {
-        notes.push(`Your role can't open: ${withheld.join(", ")}`);
-      }
-      if (notes.some(Boolean)) {
-        toast({
-          title: "Some documents weren't included",
-          description: notes.filter(Boolean).join(" · "),
-        });
-      }
+      const notes = bundler.bundleNotes({ errors, skipped });
+      if (notes) toast({ title: "Some documents weren't included", description: notes });
 
       const url = URL.createObjectURL(finalBlob);
       const a = document.createElement("a");
