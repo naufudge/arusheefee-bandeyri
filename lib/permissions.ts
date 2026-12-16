@@ -468,7 +468,7 @@ export const PERMISSION_GROUPS: {
         key: PERMISSIONS.PROCUREMENT_BANDEYRI_GSR,
         label: "Manage Bandeyri GSR approvals",
         description:
-          "Upload or remove a procurement's GSR approval from the Finance Ministry's Bandeyri system, which completes that stage.",
+          "Upload or remove a procurement's GSR approval from the Finance Ministry's Bandeyri portal, which completes that stage.",
       },
     ],
   },

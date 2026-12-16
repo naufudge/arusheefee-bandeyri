@@ -51,7 +51,7 @@ export function BandeyriGsrSection({
         >
           {approved ? "Approved" : "Awaiting approval"}
         </span>
-        <span className="text-[11px] text-muted-foreground">From the Finance Ministry&apos;s Bandeyri system</span>
+        <span className="text-[11px] text-muted-foreground">From the Finance Ministry&apos;s Bandeyri portal</span>
       </header>
 
       {approved && (
