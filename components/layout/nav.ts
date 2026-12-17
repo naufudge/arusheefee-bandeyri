@@ -25,6 +25,7 @@ import {
   Landmark,
   Boxes,
   Repeat,
+  ChartColumn,
 } from "lucide-react";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 
@@ -64,6 +65,12 @@ export const navGroups: NavGroup[] = [
         title: "Dashboard",
         url: "/",
         icon: Home,
+        requires: PERMISSIONS.DASHBOARD_READ,
+      },
+      {
+        title: "Analytics",
+        url: "/analytics",
+        icon: ChartColumn,
         requires: PERMISSIONS.DASHBOARD_READ,
       },
       {

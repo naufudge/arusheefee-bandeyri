@@ -50,6 +50,13 @@ export function formatNumberWithCommas(num: number | string, withDecimals: boole
     });
 }
 
+/** Short axis label for an amount: 950, 4.5k, 12k, 1.4M. Keeps one decimal so 4,500 never reads as 5k. */
+export function formatCompact(value: number): string {
+    if (Math.abs(value) >= 1_000_000) return `${Number((value / 1_000_000).toFixed(1))}M`;
+    if (Math.abs(value) >= 1_000) return `${Number((value / 1_000).toFixed(1))}k`;
+    return value.toString();
+}
+
 /**
     * Removes duplicates from a list and returns it after that.
     * @param {string[]} original - The original list that you want to remove duplicates from.

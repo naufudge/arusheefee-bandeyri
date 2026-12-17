@@ -34,7 +34,7 @@ import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useGlAccounts } from "@/hooks/use-gl-accounts";
 import { PERMISSIONS } from "@/lib/permissions";
-import { formatNumberWithCommas } from "@/utils/helpers";
+import { formatCompact, formatNumberWithCommas } from "@/utils/helpers";
 import { toMvr } from "@/utils/currency";
 import { useTRPC } from "@/lib/trpc";
 import { useQuery } from "@tanstack/react-query";
@@ -355,10 +355,4 @@ function ChartTooltip({
       </div>
     </div>
   );
-}
-
-function formatCompact(value: number): string {
-  if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}k`;
-  return value.toString();
 }
