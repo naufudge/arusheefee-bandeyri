@@ -22,6 +22,7 @@ import { pvTotal } from "@/utils/currency";
 import { MONTH_NAMES, returnTitle } from "@/lib/fiyes";
 import { stockNameKey } from "../lib/stock";
 import { FREQUENCY_LABEL, periodHref, periodLabel } from "@/lib/recurring-payment";
+import { salaryPeriodLabel } from "@/lib/salary";
 
 type Args = { db: PrismaClient; q: string; take: number; limit: number };
 
@@ -524,6 +525,57 @@ async function searchRecurringPayment({ db, q, take, limit }: Args) {
   };
 }
 
+async function searchSalary({ db, q, take, limit }: Args) {
+  // "dec" or "December" finds that month in every year.
+  const month = q.length >= 3 ? MONTH_NAMES.findIndex((m) => m.toLowerCase().startsWith(q.toLowerCase())) + 1 : 0;
+  const select = {
+    id: true,
+    period: true,
+    date: true,
+    ltNumber: true,
+    lines: { select: { amount: true } },
+  } as const;
+  const [exact, rows] = await Promise.all([
+    db.salaryEntry.findMany({
+      where: { OR: [{ period: exactly(q) }, { ltNumber: exactly(q) }] },
+      select,
+      take: 1,
+    }),
+    db.salaryEntry.findMany({
+      where: {
+        OR: [
+          { period: containsCi(q) },
+          { ltNumber: containsCi(q) },
+          ...(month ? [{ period: { endsWith: `-${String(month).padStart(2, "0")}` } }] : []),
+        ],
+      },
+      select,
+      orderBy: { period: "desc" },
+      take,
+    }),
+  ]);
+  const { items, hasMore } = rankHits(exact, rows, limit, (r) => [r.date]);
+  return {
+    module: "salary" as const,
+    hasMore,
+    items: items.map((r) => {
+      const title = `${salaryPeriodLabel(r.period)} salary`;
+      const total = r.lines.reduce((sum, l) => sum + Math.round(l.amount * 100), 0) / 100;
+      const subtitle = `LT ${r.ltNumber} · MVR ${total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      return {
+        id: r.id,
+        href: `/salary/${enc(r.period)}`,
+        num: r.period,
+        title,
+        subtitle,
+        // The LT number is already in the subtitle.
+        note: null,
+        date: isoDate(r.date),
+      };
+    }),
+  };
+}
+
 async function searchStock({ db, q, take, limit }: Args) {
   const select = { id: true, name: true, quantity: true, reorderLevel: true, updatedAt: true } as const;
   const [exact, rows] = await Promise.all([
@@ -670,6 +722,7 @@ const SEARCHERS = {
   asset: searchAsset,
   procurement: searchProcurement,
   recurringPayment: searchRecurringPayment,
+  salary: searchSalary,
   cea: searchCea,
   fiyes: searchFiyes,
   stock: searchStock,

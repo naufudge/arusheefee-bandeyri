@@ -18,8 +18,9 @@ function describeUsage(counts: {
   priceEvaluations: number;
   assetCreations: number;
   capitalExpenditures: number;
+  salaryLines: number;
 }): string | null {
-  const { glDetails, pettyCash, priceEvaluations, assetCreations, capitalExpenditures } = counts;
+  const { glDetails, pettyCash, priceEvaluations, assetCreations, capitalExpenditures, salaryLines } = counts;
   const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   const parts = [
     glDetails > 0 ? plural(glDetails, "PV GL line") : null,
@@ -27,6 +28,7 @@ function describeUsage(counts: {
     priceEvaluations > 0 ? plural(priceEvaluations, "price evaluation") : null,
     assetCreations > 0 ? plural(assetCreations, "asset creation form") : null,
     capitalExpenditures > 0 ? plural(capitalExpenditures, "CEA form") : null,
+    salaryLines > 0 ? plural(salaryLines, "salary line") : null,
   ].filter(Boolean);
   if (parts.length === 0) return null;
   return parts.length === 1
@@ -42,6 +44,7 @@ const usageCount = {
       priceEvaluations: true,
       assetCreations: true,
       capitalExpenditures: true,
+      salaryLines: true,
     },
   },
 } as const;

@@ -70,6 +70,28 @@ export async function getOfficeStamp(db: Db): Promise<string | null> {
   return row?.value || null;
 }
 
+/**
+ * The GL codes a new month's salary starts with, in order (Salary settings).
+ * Stored as a JSON array of codes, like PV templates.
+ */
+export const SALARY_GL_CODES_KEY = "salary_gl_codes";
+
+export async function getSalaryGlCodes(db: Pick<PrismaClient, "appSetting" | "glAccount">): Promise<number[]> {
+  const row = await db.appSetting.findUnique({ where: { key: SALARY_GL_CODES_KEY } });
+  let saved: number[] = [];
+  try {
+    const parsed: unknown = JSON.parse(row?.value ?? "[]");
+    if (Array.isArray(parsed)) saved = parsed.filter((c): c is number => Number.isInteger(c));
+  } catch {
+    saved = [];
+  }
+  if (saved.length === 0) return [];
+  // Codes deleted from the chart since are left out.
+  const live = await db.glAccount.findMany({ where: { code: { in: saved } }, select: { code: true } });
+  const known = new Set(live.map((a) => a.code));
+  return saved.filter((c) => known.has(c));
+}
+
 /** The SAP coding new asset creation forms start with. */
 export async function getAssetCoding(db: Db): Promise<AssetCoding> {
   const rows = await db.appSetting.findMany({

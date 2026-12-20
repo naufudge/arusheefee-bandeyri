@@ -38,7 +38,11 @@ export function consumptionWhere(year: number, stage: ConsumptionStage) {
     ...(stage === "posted" && { postingDate: { not: null } }),
   };
 
-  return { pv, pettyCash };
+  // Salary has no approval or posting step: it's recorded once paid by
+  // local transfer, so it counts in both views.
+  const salary: Prisma.SalaryEntryWhereInput = { date };
+
+  return { pv, pettyCash, salary };
 }
 
 /** MVR in whole laari, rounded once per line so sums are exact. */

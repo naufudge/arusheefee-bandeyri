@@ -2,30 +2,44 @@
 
 import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { MONTH_LABELS, sumMvr, type ConsumptionSource, type ConsumptionStage } from "@/lib/analytics";
+import {
+  CONSUMPTION_SOURCE_LABEL,
+  MONTH_LABELS,
+  SOURCE_COLOR,
+  SOURCE_KEYS,
+  shownSources,
+  sumMvr,
+  type ConsumptionSource,
+  type ConsumptionStage,
+  type SourceKey,
+} from "@/lib/analytics";
 import { formatNumberWithCommas } from "@/utils/helpers";
 import { GlEntries } from "./GlEntries";
 
 export type AccountRow = {
   code: number;
   name: string;
-  pvCount: number;
-  pettyCashCount: number;
-  pvMonths: number[];
-  pettyCashMonths: number[];
-  pvTotal: number;
-  pettyCashTotal: number;
+  // Per source; zeros for a source the filter hides.
+  months: Record<SourceKey, number[]>;
+  totals: Record<SourceKey, number>;
+  counts: Record<SourceKey, number>;
   total: number;
 };
 
 export type AccountSort = { key: "amount" | "code"; dir: "asc" | "desc" };
 
-// Mobile: name + total, bar underneath. Wider: one line per account.
+// Narrow: name + total, bar underneath. Wide: one line per account.
 const ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 md:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_7.5rem_7.5rem_8rem_3.5rem]";
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_6.5rem_6.5rem_6.5rem_7.5rem_3.5rem]";
 
 const money = (value: number) =>
   value === 0 ? "–" : (formatNumberWithCommas(value) ?? "0.00");
+
+const countText: Record<SourceKey, (n: number) => string> = {
+  pv: (n) => `${n} ${n === 1 ? "PV" : "PVs"}`,
+  pettyCash: (n) => `${n} petty cash`,
+  salary: (n) => `${n} salary ${n === 1 ? "month" : "months"}`,
+};
 
 /** Every consumed account, largest first, each opening onto its records. */
 export function GlAccountList({
@@ -49,8 +63,9 @@ export function GlAccountList({
   expanded: number | null;
   onToggle: (code: number) => void;
 }) {
+  const shown = shownSources(source);
   // Bars share one scale: the largest account fills the column.
-  const max = Math.max(0, ...rows.map((r) => Math.max(r.pvTotal, 0) + Math.max(r.pettyCashTotal, 0)));
+  const max = Math.max(0, ...rows.map((r) => sumMvr(SOURCE_KEYS.map((k) => Math.max(r.totals[k], 0)))));
 
   const sortBy = (key: AccountSort["key"]) =>
     onSortChange(
@@ -67,7 +82,7 @@ export function GlAccountList({
 
   return (
     <div>
-      <div className={cn(ROW_GRID, "hidden border-b px-4 py-2 md:grid")}>
+      <div className={cn(ROW_GRID, "hidden border-b px-4 py-2 lg:grid")}>
         <div className={head}>
           <button
             type="button"
@@ -81,14 +96,12 @@ export function GlAccountList({
         </div>
         <div />
         {/* The swatches key the bars. */}
-        <div className={cn(head, "flex items-center justify-end gap-1.5")}>
-          <span className="size-2 rounded-sm bg-[var(--series-pv)]" />
-          PVs
-        </div>
-        <div className={cn(head, "flex items-center justify-end gap-1.5")}>
-          <span className="size-2 rounded-sm bg-[var(--series-pc)]" />
-          Petty cash
-        </div>
+        {SOURCE_KEYS.map((key) => (
+          <div key={key} className={cn(head, "flex items-center justify-end gap-1.5")}>
+            <span className="size-2 rounded-sm" style={{ background: SOURCE_COLOR[key] }} />
+            {CONSUMPTION_SOURCE_LABEL[key]}
+          </div>
+        ))}
         <div className={cn(head, "text-right")}>
           <button
             type="button"
@@ -132,35 +145,35 @@ export function GlAccountList({
                     <span className="truncate text-sm">{row.name}</span>
                   </span>
                   <span className="mt-0.5 block pl-6 text-xs text-muted-foreground">
-                    {[
-                      source !== "pettyCash" && row.pvCount > 0 && `${row.pvCount} ${row.pvCount === 1 ? "PV" : "PVs"}`,
-                      source !== "pv" && row.pettyCashCount > 0 && `${row.pettyCashCount} petty cash`,
-                    ]
-                      .filter(Boolean)
+                    {shown
+                      .filter((k) => row.counts[k] > 0)
+                      .map((k) => countText[k](row.counts[k]))
                       .join(" · ")}
                   </span>
                 </span>
 
-                <span className="order-3 col-span-2 pl-6 md:order-none md:col-span-1 md:pl-0">
-                  <SplitBar pv={row.pvTotal} pettyCash={row.pettyCashTotal} max={max} />
+                <span className="order-3 col-span-2 pl-6 lg:order-none lg:col-span-1 lg:pl-0">
+                  <SplitBar totals={row.totals} max={max} />
                 </span>
-                <span className="hidden text-right font-mono text-sm tabular-nums text-muted-foreground md:block">
-                  {money(row.pvTotal)}
-                </span>
-                <span className="hidden text-right font-mono text-sm tabular-nums text-muted-foreground md:block">
-                  {money(row.pettyCashTotal)}
-                </span>
+                {SOURCE_KEYS.map((key) => (
+                  <span
+                    key={key}
+                    className="hidden text-right font-mono text-sm tabular-nums text-muted-foreground lg:block"
+                  >
+                    {money(row.totals[key])}
+                  </span>
+                ))}
                 <span className="text-right font-mono text-sm font-medium tabular-nums">
                   {formatNumberWithCommas(row.total) ?? "0.00"}
                 </span>
-                <span className="hidden text-right font-mono text-xs tabular-nums text-muted-foreground md:block">
+                <span className="hidden text-right font-mono text-xs tabular-nums text-muted-foreground lg:block">
                   {share === null ? "–" : `${share.toFixed(1)}%`}
                 </span>
               </button>
 
               {open && (
-                <div id={`gl-entries-${row.code}`} className="space-y-6 border-t bg-muted/20 px-4 py-5 md:pl-10">
-                  <MonthStrip pv={row.pvMonths} pettyCash={row.pettyCashMonths} />
+                <div id={`gl-entries-${row.code}`} className="space-y-6 border-t bg-muted/20 px-4 py-5 lg:pl-10">
+                  <MonthStrip months={row.months} />
                   <GlEntries year={year} stage={stage} code={row.code} source={source} />
                 </div>
               )}
@@ -173,10 +186,11 @@ export function GlAccountList({
 }
 
 /** When one account's money was spent, Jan–Dec, on its own scale. */
-function MonthStrip({ pv, pettyCash }: { pv: number[]; pettyCash: number[] }) {
-  const max = Math.max(0, ...pv.map((v, i) => Math.max(v, 0) + Math.max(pettyCash[i], 0)));
-  // In px, leaving room in the 56px column for the gap and the baseline.
-  const height = (value: number) => (max > 0 ? (Math.max(value, 0) / max) * 50 : 0);
+function MonthStrip({ months }: { months: Record<SourceKey, number[]> }) {
+  const monthTotal = (i: number) => sumMvr(SOURCE_KEYS.map((k) => Math.max(months[k][i], 0)));
+  const max = Math.max(0, ...MONTH_LABELS.map((_, i) => monthTotal(i)));
+  // In px, leaving room in the 56px column for the gaps and the baseline.
+  const height = (value: number) => (max > 0 ? (Math.max(value, 0) / max) * 48 : 0);
 
   return (
     <section>
@@ -185,8 +199,9 @@ function MonthStrip({ pv, pettyCash }: { pv: number[]; pettyCash: number[] }) {
       </h3>
       <div className="mt-3 grid max-w-xl grid-cols-12 gap-1.5">
         {MONTH_LABELS.map((month, i) => {
-          const total = sumMvr([pv[i], pettyCash[i]]);
-          const label = `${month}: MVR ${formatNumberWithCommas(total) ?? "0.00"}`;
+          const label = `${month}: MVR ${formatNumberWithCommas(sumMvr(SOURCE_KEYS.map((k) => months[k][i]))) ?? "0.00"}`;
+          // Drawn top to bottom, so the last source sits on the baseline.
+          const stack = [...SOURCE_KEYS].reverse().filter((k) => months[k][i] > 0);
           return (
             <div key={month} className="flex flex-col items-center gap-1.5">
               <div
@@ -195,18 +210,13 @@ function MonthStrip({ pv, pettyCash }: { pv: number[]; pettyCash: number[] }) {
                 title={label}
                 className="flex h-14 w-full max-w-6 flex-col justify-end gap-0.5"
               >
-                {pettyCash[i] > 0 && (
+                {stack.map((k, j) => (
                   <span
-                    className="w-full rounded-t-[3px] bg-[var(--series-pc)]"
-                    style={{ height: `${height(pettyCash[i])}px` }}
+                    key={k}
+                    className={cn("w-full", j === 0 && "rounded-t-[3px]")}
+                    style={{ height: `${height(months[k][i])}px`, background: SOURCE_COLOR[k] }}
                   />
-                )}
-                {pv[i] > 0 && (
-                  <span
-                    className={cn("w-full bg-[var(--series-pv)]", !(pettyCash[i] > 0) && "rounded-t-[3px]")}
-                    style={{ height: `${height(pv[i])}px` }}
-                  />
-                )}
+                ))}
                 {/* The baseline, so an empty month still reads as a month. */}
                 <span className="h-px w-full shrink-0 bg-border" />
               </div>
@@ -219,17 +229,18 @@ function MonthStrip({ pv, pettyCash }: { pv: number[]; pettyCash: number[] }) {
   );
 }
 
-/** One account's PV and petty cash spending, on the list's shared scale. */
-function SplitBar({ pv, pettyCash, max }: { pv: number; pettyCash: number; max: number }) {
+/** One account's spending by source, on the list's shared scale. */
+function SplitBar({ totals, max }: { totals: Record<SourceKey, number>; max: number }) {
   const width = (value: number) => (max > 0 ? (Math.max(value, 0) / max) * 100 : 0);
   return (
     <span aria-hidden className="flex h-2 w-full items-center gap-0.5">
-      {pv > 0 && (
-        <span className="h-2 rounded-full bg-[var(--series-pv)]" style={{ width: `${width(pv)}%` }} />
-      )}
-      {pettyCash > 0 && (
-        <span className="h-2 rounded-full bg-[var(--series-pc)]" style={{ width: `${width(pettyCash)}%` }} />
-      )}
+      {SOURCE_KEYS.filter((k) => totals[k] > 0).map((k) => (
+        <span
+          key={k}
+          className="h-2 rounded-full"
+          style={{ width: `${width(totals[k])}%`, background: SOURCE_COLOR[k] }}
+        />
+      ))}
     </span>
   );
 }

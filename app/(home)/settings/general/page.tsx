@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileStack, Landmark, Percent, Stamp, Trash2, Upload } from "lucide-react";
+import { Banknote, FileStack, Landmark, Percent, Stamp, Trash2, Upload } from "lucide-react";
+import { SalaryGlCodesEditor } from "@/components/salary/SalaryGlCodesEditor";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -112,6 +113,21 @@ const GeneralSettingsPage = () => {
 
       <AssetCodingCard />
       <CeaSettingsCard />
+
+      {/* Also editable from the Salary page's settings icon. */}
+      <section className="mt-6 max-w-2xl rounded-md border bg-card">
+        <header className="flex items-center gap-2 border-b px-5 py-3">
+          <Banknote className="size-4 text-muted-foreground" />
+          <h2 className="text-sm font-semibold">Salary GL codes</h2>
+        </header>
+        <div className="space-y-4 px-5 py-5">
+          <p className="text-sm text-muted-foreground">
+            New months&apos; salary starts with these GL codes, in this order, so they don&apos;t have
+            to be picked each time. Codes can still be added or removed on any month.
+          </p>
+          <SalaryGlCodesEditor />
+        </div>
+      </section>
     </div>
   );
 };

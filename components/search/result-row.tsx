@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Banknote,
   BookText,
   Boxes,
   ClipboardCheck,
@@ -40,6 +41,7 @@ export const MODULE_ICON: Record<SearchModule, React.ComponentType<{ className?:
   asset: Package,
   procurement: ShoppingBag,
   recurringPayment: Repeat,
+  salary: Banknote,
   cea: Landmark,
   fiyes: FileSpreadsheet,
   stock: Boxes,
@@ -135,6 +137,7 @@ function HitPill({ group, index }: { group: SearchGroup; index: number }) {
     case "asset":
     case "procurement":
     case "recurringPayment":
+    case "salary":
       return null;
   }
 }

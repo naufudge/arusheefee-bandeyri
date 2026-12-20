@@ -35,9 +35,13 @@ import {
   CONSUMPTION_STAGES,
   CONSUMPTION_STAGE_LABEL,
   MONTH_LABELS,
+  SOURCE_COLOR,
+  SOURCE_KEYS,
+  shownSources,
   sumMvr,
   type ConsumptionSource,
   type ConsumptionStage,
+  type SourceKey,
 } from "@/lib/analytics";
 import { PERMISSIONS } from "@/lib/permissions";
 import { useTRPC } from "@/lib/trpc";
@@ -47,9 +51,12 @@ const CURRENT_YEAR = new Date().getFullYear();
 const YEAR_OPTIONS = Array.from({ length: 6 }, (_, i) => CURRENT_YEAR - i);
 const NO_MONTHS: number[] = Array(12).fill(0);
 
-// The two sources keep their colours in every view (light and dark steps).
+// Each source keeps its colour in every view (light and dark steps).
 const SERIES_COLOURS =
-  "[--series-pv:#257de0] [--series-pc:#f47230] dark:[--series-pv:#338ced] dark:[--series-pc:#e76624]";
+  "[--series-pv:#257de0] [--series-pc:#f47230] [--series-sal:#00b894] dark:[--series-pv:#338ced] dark:[--series-pc:#e76624] dark:[--series-sal:#00a888]";
+
+const bySource = <T,>(make: (key: SourceKey) => T) =>
+  Object.fromEntries(SOURCE_KEYS.map((k) => [k, make(k)])) as Record<SourceKey, T>;
 
 export default function AnalyticsPage() {
   const trpc = useTRPC();
@@ -72,25 +79,22 @@ export default function AnalyticsPage() {
 
   // Accounts with spending from the chosen source, before the GL pick.
   const sourceRows = useMemo<AccountRow[]>(() => {
+    const shown = new Set(shownSources(source));
     return (data?.accounts ?? [])
       .map((a) => {
-        const pvMonths = source === "pettyCash" ? NO_MONTHS : a.pv;
-        const pettyCashMonths = source === "pv" ? NO_MONTHS : a.pettyCash;
-        const pvTotal = sumMvr(pvMonths);
-        const pettyCashTotal = sumMvr(pettyCashMonths);
+        const raw = { pv: a.pv, pettyCash: a.pettyCash, salary: a.salary };
+        const months = bySource((k) => (shown.has(k) ? raw[k] : NO_MONTHS));
+        const totals = bySource((k) => sumMvr(months[k]));
         return {
           code: a.code,
           name: a.name,
-          pvCount: a.pvCount,
-          pettyCashCount: a.pettyCashCount,
-          pvMonths,
-          pettyCashMonths,
-          pvTotal,
-          pettyCashTotal,
-          total: sumMvr([pvTotal, pettyCashTotal]),
+          months,
+          totals,
+          counts: { pv: a.pvCount, pettyCash: a.pettyCashCount, salary: a.salaryCount },
+          total: sumMvr(SOURCE_KEYS.map((k) => totals[k])),
         };
       })
-      .filter((r) => r.pvTotal !== 0 || r.pettyCashTotal !== 0);
+      .filter((r) => SOURCE_KEYS.some((k) => r.totals[k] !== 0));
   }, [data, source]);
 
   const rows = useMemo(() => {
@@ -105,21 +109,19 @@ export default function AnalyticsPage() {
   }, [sourceRows, codes, sort]);
 
   const totals = useMemo(() => {
-    const pv = sumMvr(rows.map((r) => r.pvTotal));
-    const pettyCash = sumMvr(rows.map((r) => r.pettyCashTotal));
+    const bySourceTotal = bySource((k) => sumMvr(rows.map((r) => r.totals[k])));
     const largest = rows.reduce<AccountRow | null>(
       (top, r) => (!top || r.total > top.total ? r : top),
       null,
     );
-    return { pv, pettyCash, all: sumMvr([pv, pettyCash]), largest };
+    return { bySource: bySourceTotal, all: sumMvr(SOURCE_KEYS.map((k) => bySourceTotal[k])), largest };
   }, [rows]);
 
   const months = useMemo<MonthPoint[]>(
     () =>
       MONTH_LABELS.map((month, i) => ({
         month,
-        pv: sumMvr(rows.map((r) => r.pvMonths[i])),
-        pettyCash: sumMvr(rows.map((r) => r.pettyCashMonths[i])),
+        ...bySource((k) => sumMvr(rows.map((r) => r.months[k][i]))),
       })),
     [rows],
   );
@@ -224,8 +226,8 @@ export default function AnalyticsPage() {
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
         {stage === "posted"
-          ? "Counts posted PVs, and fully approved petty cash with a posting date."
-          : "Counts approved and posted PVs, and fully approved petty cash."}{" "}
+          ? "Counts posted PVs, fully approved petty cash with a posting date, and salary."
+          : "Counts approved and posted PVs, fully approved petty cash, and salary."}{" "}
         PVs that top up petty cash are left out, as that spending is counted from the petty cash records.
       </p>
 
@@ -259,8 +261,7 @@ export default function AnalyticsPage() {
               <ConsumptionSummary
                 year={year}
                 source={source}
-                pv={totals.pv}
-                pettyCash={totals.pettyCash}
+                totals={totals.bySource}
                 total={totals.all}
                 accountCount={rows.length}
                 largest={totals.largest}
@@ -377,15 +378,13 @@ export default function AnalyticsPage() {
 
 function Legend({ className }: { className?: string }) {
   return (
-    <div className={cn("flex items-center gap-3 text-xs text-muted-foreground", className)}>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="size-2.5 rounded-sm bg-[var(--series-pv)]" />
-        PVs
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="size-2.5 rounded-sm bg-[var(--series-pc)]" />
-        Petty cash
-      </span>
+    <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground", className)}>
+      {SOURCE_KEYS.map((key) => (
+        <span key={key} className="inline-flex items-center gap-1.5">
+          <span className="size-2.5 rounded-sm" style={{ background: SOURCE_COLOR[key] }} />
+          {CONSUMPTION_SOURCE_LABEL[key]}
+        </span>
+      ))}
     </div>
   );
 }

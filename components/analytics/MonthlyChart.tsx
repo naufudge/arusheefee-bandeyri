@@ -9,11 +9,17 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { ConsumptionSource } from "@/lib/analytics";
-import { sumMvr } from "@/lib/analytics";
+import {
+  CONSUMPTION_SOURCE_LABEL,
+  SOURCE_COLOR,
+  shownSources,
+  sumMvr,
+  type ConsumptionSource,
+  type SourceKey,
+} from "@/lib/analytics";
 import { formatCompact, formatNumberWithCommas } from "@/utils/helpers";
 
-export type MonthPoint = { month: string; pv: number; pettyCash: number };
+export type MonthPoint = { month: string } & Record<SourceKey, number>;
 
 const AXIS_TICK = {
   fill: "hsl(var(--muted-foreground))",
@@ -23,7 +29,7 @@ const AXIS_TICK = {
 
 const money = (value: number) => formatNumberWithCommas(value) ?? "0.00";
 
-/** Consumption per month, stacked PV + petty cash when both are shown. */
+/** Consumption per month, the shown sources stacked. */
 export function MonthlyChart({
   data,
   source,
@@ -31,9 +37,8 @@ export function MonthlyChart({
   data: MonthPoint[];
   source: ConsumptionSource;
 }) {
-  const showPv = source !== "pettyCash";
-  const showPettyCash = source !== "pv";
-  const stacked = showPv && showPettyCash;
+  const shown = shownSources(source);
+  const stacked = shown.length > 1;
   // A surface-coloured edge leaves a 2px gap between stacked segments. Bars
   // don't animate: filters redraw the chart often, and should just show the
   // new figures.
@@ -64,32 +69,22 @@ export function MonthlyChart({
         />
         <Tooltip
           cursor={{ fill: "hsl(var(--muted))", opacity: 0.5 }}
-          content={<MonthTooltip showPv={showPv} showPettyCash={showPettyCash} />}
+          content={<MonthTooltip shown={shown} />}
         />
-        {showPv && (
+        {shown.map((key, i) => (
           <Bar
-            dataKey="pv"
-            name="PVs"
+            key={key}
+            dataKey={key}
+            name={CONSUMPTION_SOURCE_LABEL[key]}
             stackId="spend"
-            fill="var(--series-pv)"
+            fill={SOURCE_COLOR[key]}
             maxBarSize={24}
             isAnimationActive={false}
-            radius={stacked ? 0 : [4, 4, 0, 0]}
+            // Only the top of the stack is rounded.
+            radius={i === shown.length - 1 ? [4, 4, 0, 0] : 0}
             {...gap}
           />
-        )}
-        {showPettyCash && (
-          <Bar
-            dataKey="pettyCash"
-            name="Petty cash"
-            stackId="spend"
-            fill="var(--series-pc)"
-            maxBarSize={24}
-            isAnimationActive={false}
-            radius={[4, 4, 0, 0]}
-            {...gap}
-          />
-        )}
+        ))}
       </BarChart>
     </ResponsiveContainer>
   );
@@ -99,41 +94,33 @@ function MonthTooltip({
   active,
   payload,
   label,
-  showPv,
-  showPettyCash,
+  shown,
 }: {
   active?: boolean;
   payload?: Array<{ payload?: MonthPoint }>;
   label?: string;
-  showPv: boolean;
-  showPettyCash: boolean;
+  shown: SourceKey[];
 }) {
   const point = payload?.[0]?.payload;
   if (!active || !point) return null;
-  const rows = [
-    showPv && { key: "pv", label: "PVs", value: point.pv, color: "var(--series-pv)" },
-    showPettyCash && { key: "pc", label: "Petty cash", value: point.pettyCash, color: "var(--series-pc)" },
-  ].filter((r) => r !== false);
 
   return (
     <div className="min-w-44 rounded-md border bg-popover px-3 py-2 text-xs shadow-md">
-      <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
-        {label}
-      </div>
+      <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className="mt-1.5 space-y-1">
-        {rows.map((r) => (
-          <div key={r.key} className="flex items-center gap-2">
-            <span className="h-0.5 w-3 rounded-full" style={{ background: r.color }} />
-            <span className="font-mono font-medium tabular-nums">{money(r.value)}</span>
-            <span className="text-muted-foreground">{r.label}</span>
+        {shown.map((key) => (
+          <div key={key} className="flex items-center gap-2">
+            <span className="h-0.5 w-3 rounded-full" style={{ background: SOURCE_COLOR[key] }} />
+            <span className="font-mono font-medium tabular-nums">{money(point[key])}</span>
+            <span className="text-muted-foreground">{CONSUMPTION_SOURCE_LABEL[key]}</span>
           </div>
         ))}
       </div>
-      {rows.length > 1 && (
+      {shown.length > 1 && (
         <div className="mt-1.5 flex items-center gap-2 border-t pt-1.5">
           <span className="w-3" />
           <span className="font-mono font-semibold tabular-nums">
-            {money(sumMvr([point.pv, point.pettyCash]))}
+            {money(sumMvr(shown.map((key) => point[key])))}
           </span>
           <span className="text-muted-foreground">Total MVR</span>
         </div>
@@ -150,8 +137,7 @@ export function MonthlyTable({
   data: MonthPoint[];
   source: ConsumptionSource;
 }) {
-  const showPv = source !== "pettyCash";
-  const showPettyCash = source !== "pv";
+  const shown = shownSources(source);
   const cell = "px-3 py-1.5 text-right font-mono tabular-nums";
   const head = "px-3 py-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground";
 
@@ -161,20 +147,26 @@ export function MonthlyTable({
         <thead>
           <tr className="border-b">
             <th className={`${head} text-left`}>Month</th>
-            {showPv && <th className={`${head} text-right`}>PVs</th>}
-            {showPettyCash && <th className={`${head} text-right`}>Petty cash</th>}
-            <th className={`${head} text-right`}>Total</th>
+            {shown.map((key) => (
+              <th key={key} className={`${head} text-right`}>
+                {CONSUMPTION_SOURCE_LABEL[key]}
+              </th>
+            ))}
+            {shown.length > 1 && <th className={`${head} text-right`}>Total</th>}
           </tr>
         </thead>
         <tbody>
           {data.map((m) => (
             <tr key={m.month} className="border-b last:border-0">
               <td className="px-3 py-1.5">{m.month}</td>
-              {showPv && <td className={cell}>{money(m.pv)}</td>}
-              {showPettyCash && <td className={cell}>{money(m.pettyCash)}</td>}
-              <td className={`${cell} font-medium`}>
-                {money(sumMvr([showPv ? m.pv : 0, showPettyCash ? m.pettyCash : 0]))}
-              </td>
+              {shown.map((key) => (
+                <td key={key} className={cell}>
+                  {money(m[key])}
+                </td>
+              ))}
+              {shown.length > 1 && (
+                <td className={`${cell} font-medium`}>{money(sumMvr(shown.map((key) => m[key])))}</td>
+              )}
             </tr>
           ))}
         </tbody>

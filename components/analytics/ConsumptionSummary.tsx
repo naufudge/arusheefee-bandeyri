@@ -1,38 +1,42 @@
 "use client";
 
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ConsumptionSource } from "@/lib/analytics";
+import {
+  CONSUMPTION_SOURCE_LABEL,
+  SOURCE_COLOR,
+  shownSources,
+  type ConsumptionSource,
+  type SourceKey,
+} from "@/lib/analytics";
 import { formatNumberWithCommas } from "@/utils/helpers";
 
 const money = (value: number) => formatNumberWithCommas(value) ?? "0.00";
 
-type Part = { key: string; label: string; value: number; color: string };
-
 /**
- * The year's answer in one band: the total consumed, split into PVs and
- * petty cash on one bar, with the account picture beside it.
+ * The year's answer in one band: the total consumed, split by source on one
+ * bar, with the account picture beside it.
  */
 export function ConsumptionSummary({
   year,
   source,
-  pv,
-  pettyCash,
+  totals,
   total,
   accountCount,
   largest,
 }: {
   year: string;
   source: ConsumptionSource;
-  pv: number;
-  pettyCash: number;
+  totals: Record<SourceKey, number>;
   total: number;
   accountCount: number;
   largest: { code: number; name: string; total: number } | null;
 }) {
-  const parts: Part[] = [
-    source !== "pettyCash" && { key: "pv", label: "PVs", value: pv, color: "var(--series-pv)" },
-    source !== "pv" && { key: "pc", label: "Petty cash", value: pettyCash, color: "var(--series-pc)" },
-  ].filter((p): p is Part => p !== false);
+  const parts = shownSources(source).map((key) => ({
+    key,
+    label: CONSUMPTION_SOURCE_LABEL[key],
+    value: totals[key],
+    color: SOURCE_COLOR[key],
+  }));
   const positive = parts.reduce((sum, p) => sum + Math.max(p.value, 0), 0);
   const share = (value: number) => (positive > 0 ? (Math.max(value, 0) / positive) * 100 : 0);
 
@@ -61,15 +65,17 @@ export function ConsumptionSummary({
                   .filter((p) => p.value > 0)
                   .map((p) => {
                     const pct = share(p.value);
+                    // Only print the share where it fits, even on a phone;
+                    // padding only then, so a sliver stays true to its size.
+                    const labelled = pct >= 14;
                     return (
                       <div
                         key={p.key}
                         title={`${p.label}: MVR ${money(p.value)}`}
-                        className="flex h-full min-w-0 items-center rounded px-2 text-xs font-semibold text-white"
+                        className={`flex h-full min-w-0 items-center rounded text-xs font-semibold text-white ${labelled ? "px-2" : ""}`}
                         style={{ width: `${pct}%`, background: p.color }}
                       >
-                        {/* Only print the share where it fits, even on a phone. */}
-                        {pct >= 14 && <span className="tabular-nums">{Math.round(pct)}%</span>}
+                        {labelled && <span className="tabular-nums">{Math.round(pct)}%</span>}
                       </div>
                     );
                   })}

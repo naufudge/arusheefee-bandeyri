@@ -26,6 +26,7 @@ import {
   Boxes,
   Repeat,
   ChartColumn,
+  Banknote,
 } from "lucide-react";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 
@@ -112,6 +113,12 @@ export const navGroups: NavGroup[] = [
         url: "/recurring-payment-register",
         icon: Repeat,
         requires: PERMISSIONS.RECURRING_READ,
+      },
+      {
+        title: "Salary",
+        url: "/salary-register",
+        icon: Banknote,
+        requires: PERMISSIONS.SALARY_READ,
       },
     ],
   },

@@ -6,12 +6,17 @@ import {
   CEA_FE_KEYS,
   GST_RATE_KEY,
   OFFICE_STAMP_KEY,
+  SALARY_GL_CODES_KEY,
   getAssetCoding,
   getCeaFe,
   getGstRate,
   getOfficeStamp,
+  getSalaryGlCodes,
   type CeaFe,
 } from "../lib/settings";
+import { resolveGlAccountIds } from "../lib/glAccounts";
+import { glCodeSchema } from "../schemas/glAccount.schema";
+import { hasAnyPermission } from "@/lib/permissions";
 import { detectPdfImage } from "@/lib/image-check";
 import type { AssetCoding } from "@/lib/asset-creation";
 
@@ -129,4 +134,34 @@ export const settingsRouter = router({
     await ctx.prisma.appSetting.deleteMany({ where: { key: OFFICE_STAMP_KEY } });
     return { success: true };
   }),
+
+  // The GL codes a new month's salary starts with. Read by the salary form
+  // and the settings editor, so either permission may see it.
+  salaryGlCodes: protectedProcedure.query(async ({ ctx }) => {
+    if (!hasAnyPermission(ctx.session, ["salary:create", "settings:manage"])) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Missing permission: salary:create" });
+    }
+    return getSalaryGlCodes(ctx.prisma);
+  }),
+
+  setSalaryGlCodes: permissionProcedure("settings:manage")
+    .input(
+      z.object({
+        codes: z
+          .array(glCodeSchema)
+          .max(50, "At most 50 GL codes")
+          .refine((codes) => new Set(codes).size === codes.length, "Each GL code can only be listed once"),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      // Every code must be in the chart of accounts.
+      await resolveGlAccountIds(ctx.prisma, input.codes);
+      const value = JSON.stringify(input.codes);
+      await ctx.prisma.appSetting.upsert({
+        where: { key: SALARY_GL_CODES_KEY },
+        create: { key: SALARY_GL_CODES_KEY, value },
+        update: { value },
+      });
+      return getSalaryGlCodes(ctx.prisma);
+    }),
 });

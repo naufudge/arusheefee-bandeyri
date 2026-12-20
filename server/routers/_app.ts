@@ -20,6 +20,7 @@ import { fiyesRouter } from "./fiyes";
 import { stockRouter } from "./stock";
 import { recurringPaymentRouter } from "./recurring-payment";
 import { analyticsRouter } from "./analytics";
+import { salaryRouter } from "./salary";
 
 export const appRouter = router({
   staff: staffRouter,
@@ -43,6 +44,7 @@ export const appRouter = router({
   stock: stockRouter,
   recurringPayment: recurringPaymentRouter,
   analytics: analyticsRouter,
+  salary: salaryRouter,
 });
 
 // Export type router type signature,

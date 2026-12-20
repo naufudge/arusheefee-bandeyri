@@ -12,11 +12,14 @@ type AccountTotals = {
   // Laari per month, Jan–Dec.
   pv: number[];
   pettyCash: number[];
+  salary: number[];
   pvIds: Set<string>;
   pettyCashCount: number;
+  salaryCount: number;
 };
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+const glAccount = { select: { code: true, longTextEn: true } } as const;
 
 export const analyticsRouter = router({
   // Budget consumed per GL account and month, in MVR. Aggregates only, so
@@ -26,12 +29,12 @@ export const analyticsRouter = router({
     .query(async ({ ctx, input }) => {
       const where = consumptionWhere(Number(input.year), input.stage);
 
-      const [lines, pettyCash] = await Promise.all([
+      const [lines, pettyCash, salaryLines] = await Promise.all([
         ctx.prisma.gLDetail.findMany({
           where: { invoice: { pv: where.pv } },
           select: {
             amount: true,
-            glAccount: { select: { code: true, longTextEn: true } },
+            glAccount,
             invoice: {
               select: {
                 pv: { select: { id: true, date: true, exchangeRate: true } },
@@ -41,11 +44,11 @@ export const analyticsRouter = router({
         }),
         ctx.prisma.pettyCash.findMany({
           where: where.pettyCash,
-          select: {
-            date: true,
-            totalRequiredAmount: true,
-            glAccount: { select: { code: true, longTextEn: true } },
-          },
+          select: { date: true, totalRequiredAmount: true, glAccount },
+        }),
+        ctx.prisma.salaryLine.findMany({
+          where: { salaryEntry: where.salary },
+          select: { amount: true, glAccount, salaryEntry: { select: { date: true } } },
         }),
       ]);
 
@@ -58,8 +61,10 @@ export const analyticsRouter = router({
             name: gl.longTextEn,
             pv: Array<number>(12).fill(0),
             pettyCash: Array<number>(12).fill(0),
+            salary: Array<number>(12).fill(0),
             pvIds: new Set(),
             pettyCashCount: 0,
+            salaryCount: 0,
           };
           byCode.set(gl.code, account);
         }
@@ -77,34 +82,42 @@ export const analyticsRouter = router({
         account.pettyCash[record.date.getUTCMonth()] += toCents(record.totalRequiredAmount);
         account.pettyCashCount += 1;
       }
+      // An account appears once per month's salary, so each line is a month.
+      for (const line of salaryLines) {
+        const account = accountFor(line.glAccount);
+        account.salary[line.salaryEntry.date.getUTCMonth()] += toCents(line.amount);
+        account.salaryCount += 1;
+      }
 
-      const total = (a: AccountTotals) => sum(a.pv) + sum(a.pettyCash);
+      const total = (a: AccountTotals) => sum(a.pv) + sum(a.pettyCash) + sum(a.salary);
       return {
         accounts: [...byCode.values()]
           // Zero-amount lines alone don't make an account consumed.
-          .filter((a) => a.pv.some(Boolean) || a.pettyCash.some(Boolean))
+          .filter((a) => a.pv.some(Boolean) || a.pettyCash.some(Boolean) || a.salary.some(Boolean))
           .sort((a, b) => total(b) - total(a) || a.code - b.code)
           .map((a) => ({
             code: a.code,
             name: a.name,
             pv: a.pv.map(fromCents),
             pettyCash: a.pettyCash.map(fromCents),
+            salary: a.salary.map(fromCents),
             pvCount: a.pvIds.size,
             pettyCashCount: a.pettyCashCount,
+            salaryCount: a.salaryCount,
           })),
       };
     }),
 
-  // The PVs and petty cash records behind one account's figure. Each list
-  // needs its module's read permission, checked before it's queried; a list
-  // the user can't read comes back null.
+  // The PVs, petty cash records and salary months behind one account's
+  // figure. Each list needs its module's read permission, checked before
+  // it's queried; a list the user can't read comes back null.
   glEntries: permissionProcedure("dashboard:read")
     .input(glEntriesSchema)
     .query(async ({ ctx, input }) => {
       const where = consumptionWhere(Number(input.year), input.stage);
       const onAccount = { glAccount: { code: input.code } };
 
-      const [pvs, pettyCash] = await Promise.all([
+      const [pvs, pettyCash, salary] = await Promise.all([
         hasPermission(ctx.session, "pv:read")
           ? ctx.prisma.pV.findMany({
               where: {
@@ -139,6 +152,16 @@ export const analyticsRouter = router({
               orderBy: [{ date: "desc" }, { pettyCashNum: "desc" }],
             })
           : null,
+        hasPermission(ctx.session, "salary:read")
+          ? ctx.prisma.salaryLine.findMany({
+              where: { ...onAccount, salaryEntry: where.salary },
+              select: {
+                amount: true,
+                salaryEntry: { select: { period: true, date: true, ltNumber: true } },
+              },
+              orderBy: { salaryEntry: { period: "desc" } },
+            })
+          : null,
       ]);
 
       return {
@@ -163,6 +186,13 @@ export const analyticsRouter = router({
             sectionUnit: pc.sectionUnit,
             amount: fromCents(toCents(pc.totalRequiredAmount)),
             posted: pc.postingDate !== null,
+          })) ?? null,
+        salary:
+          salary?.map((line) => ({
+            period: line.salaryEntry.period,
+            date: line.salaryEntry.date,
+            ltNumber: line.salaryEntry.ltNumber,
+            amount: fromCents(toCents(line.amount)),
           })) ?? null,
       };
     }),

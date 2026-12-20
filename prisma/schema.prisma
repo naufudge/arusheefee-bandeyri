@@ -97,6 +97,9 @@ model Staff {
   // Stock movements this staff member recorded
   stockMovements StockMovement[] @relation("StockMovementCreatedBy")
 
+  // Salary entries this staff member recorded
+  createdSalaryEntries SalaryEntry[] @relation("SalaryCreatedBy")
+
   // Approval timeline: every event this staff member triggered
   // (sent/verified/authorised/rejected) across PVs and petty cash.
   approvalEvents ApprovalEvent[] @relation("ApprovalActor")
@@ -261,6 +264,7 @@ model GlAccount {
   priceEvaluations    PriceEvaluation[]
   assetCreations      AssetCreation[]
   capitalExpenditures CapitalExpenditure[]
+  salaryLines         SalaryLine[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1202,6 +1206,49 @@ model FiyesPayable {
 
   @@unique([fiyesReturnId, position])
   @@map("fiyes_payables")
+}
+
+// ----- Salary -----
+// One month's salary payment: its date, local transfer (LT) number and the
+// amount charged to each GL account. Recorded without an approval workflow;
+// listed in the PV register export and counted in Analytics.
+model SalaryEntry {
+  id String @id @default(cuid())
+  // "2026-12": always the month of `date`, derived on the server. One entry
+  // per month.
+  period   String   @unique
+  // UTC midnight of the payment date.
+  date     DateTime
+  ltNumber String
+
+  lines SalaryLine[]
+
+  createdById String?
+  createdBy   Staff?  @relation("SalaryCreatedBy", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([date])
+  @@map("salary_entries")
+}
+
+// One GL account's share of a month's salary. Each account once a month.
+model SalaryLine {
+  id       String @id @default(cuid())
+  position Int
+  amount   Float
+
+  // Restrict: an account can't be deleted while a salary line uses it.
+  glAccountId Int
+  glAccount   GlAccount @relation(fields: [glAccountId], references: [id], onDelete: Restrict)
+
+  salaryEntryId String
+  salaryEntry   SalaryEntry @relation(fields: [salaryEntryId], references: [id], onDelete: Cascade)
+
+  @@unique([salaryEntryId, glAccountId])
+  @@index([glAccountId])
+  @@map("salary_lines")
 }
 
 // Whether an Asset's `date` was recorded as a bare year or a full date.

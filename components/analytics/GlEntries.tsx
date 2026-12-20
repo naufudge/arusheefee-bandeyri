@@ -6,7 +6,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/approval/StatusPill";
 import { useTRPC } from "@/lib/trpc";
-import type { ConsumptionSource, ConsumptionStage } from "@/lib/analytics";
+import {
+  SOURCE_COLOR,
+  shownSources,
+  type ConsumptionSource,
+  type ConsumptionStage,
+} from "@/lib/analytics";
+import { salaryPeriodLabel } from "@/lib/salary";
 import { formatNumberWithCommas } from "@/utils/helpers";
 
 const money = (value: number) => formatNumberWithCommas(value) ?? "0.00";
@@ -54,15 +60,17 @@ export function GlEntries({
     );
   }
 
-  const showPv = source !== "pettyCash";
-  const showPettyCash = source !== "pv";
+  const shown = shownSources(source);
+  const showPv = shown.includes("pv");
+  const showPettyCash = shown.includes("pettyCash");
+  const showSalary = shown.includes("salary");
 
   return (
-    <div className={showPv && showPettyCash ? "grid gap-6 lg:grid-cols-2" : ""}>
+    <div className={shown.length > 1 ? "grid gap-6 lg:grid-cols-2 2xl:grid-cols-3" : ""}>
       {showPv && (
         <EntryList
           title="PVs"
-          color="var(--series-pv)"
+          color={SOURCE_COLOR.pv}
           count={data.pvs?.length}
           noAccess={data.pvs === null ? "Needs PV access to list the vouchers." : null}
           empty="No PVs on this account."
@@ -92,7 +100,7 @@ export function GlEntries({
       {showPettyCash && (
         <EntryList
           title="Petty cash"
-          color="var(--series-pc)"
+          color={SOURCE_COLOR.pettyCash}
           count={data.pettyCash?.length}
           noAccess={
             data.pettyCash === null ? "Needs petty cash access to list the records." : null
@@ -118,6 +126,33 @@ export function GlEntries({
                 </div>
               </div>
               <span className="shrink-0 font-mono text-sm tabular-nums">{money(pc.amount)}</span>
+            </li>
+          ))}
+        </EntryList>
+      )}
+
+      {showSalary && (
+        <EntryList
+          title="Salary"
+          color={SOURCE_COLOR.salary}
+          count={data.salary?.length}
+          noAccess={data.salary === null ? "Needs salary access to list the months." : null}
+          empty="No salary on this account."
+        >
+          {data.salary?.map((s) => (
+            <li key={s.period} className="flex items-center gap-3 py-2">
+              <div className="min-w-0 flex-1">
+                <Link
+                  href={`/salary/${encodeURIComponent(s.period)}`}
+                  className="text-sm font-medium underline-offset-4 hover:underline"
+                >
+                  {salaryPeriodLabel(s.period)}
+                </Link>
+                <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                  Paid {day(s.date)} &middot; LT {s.ltNumber}
+                </div>
+              </div>
+              <span className="shrink-0 font-mono text-sm tabular-nums">{money(s.amount)}</span>
             </li>
           ))}
         </EntryList>

@@ -112,7 +112,8 @@ const GlAccountsPage = () => {
           a._count.pettyCash +
           a._count.priceEvaluations +
           a._count.assetCreations +
-          a._count.capitalExpenditures,
+          a._count.capitalExpenditures +
+          a._count.salaryLines,
       })),
     [accounts],
   );
@@ -411,6 +412,9 @@ const GlAccountsPage = () => {
                             )}
                             {a._count.capitalExpenditures > 0 && (
                               <div>{a._count.capitalExpenditures} CEA</div>
+                            )}
+                            {a._count.salaryLines > 0 && (
+                              <div>{a._count.salaryLines} SAL</div>
                             )}
                           </div>
                         )}

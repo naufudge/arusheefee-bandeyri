@@ -107,6 +107,14 @@ export const PERMISSIONS = {
   RECURRING_PURCHASE_ORDER: "recurringpayment:purchase_order",
   RECURRING_RECEIVE: "recurringpayment:receive",
 
+  // ----- Salary -----
+  // One entry per month (date, LT number, an amount per GL code). No
+  // approval workflow.
+  SALARY_READ: "salary:read",
+  SALARY_CREATE: "salary:create",
+  SALARY_UPDATE: "salary:update",
+  SALARY_DELETE: "salary:delete",
+
   // ----- Price Evaluation -----
   // Procurement quote comparison with a sequential sign-off. Send /
   // budget-check / check / approve are assignee-gated, not permission-gated.
@@ -507,6 +515,31 @@ export const PERMISSION_GROUPS: {
         label: "Receive recurring payment POs",
         description:
           "Mark a payment's PO received with its receiving document number, which raises the payment request for Budget staff, or undo it.",
+      },
+    ],
+  },
+  {
+    label: "Salary",
+    permissions: [
+      {
+        key: PERMISSIONS.SALARY_READ,
+        label: "View salary",
+        description: "Browse each month's salary entry: its date, LT number and amount per GL code.",
+      },
+      {
+        key: PERMISSIONS.SALARY_CREATE,
+        label: "Record salary",
+        description: "Record a month's salary. It's listed in the PV register export and counted in Analytics.",
+      },
+      {
+        key: PERMISSIONS.SALARY_UPDATE,
+        label: "Edit salary",
+        description: "Change a month's salary date (within its month), LT number and GL amounts.",
+      },
+      {
+        key: PERMISSIONS.SALARY_DELETE,
+        label: "Delete salary",
+        description: "Remove a month's salary entry permanently.",
       },
     ],
   },
