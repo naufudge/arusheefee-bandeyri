@@ -7,6 +7,7 @@ import {
   XCircle,
   RotateCcw,
   BookCheck,
+  BookX,
   UserPen,
   Wallet,
   DatabaseZap,
@@ -32,6 +33,7 @@ export const KIND_LABEL: Record<ApprovalEventKind, string> = {
   AUTHORISED_TWO: "Authorised (stage 2)",
   REJECTED: "Rejected",
   POSTED: "Posted",
+  UNPOSTED: "Unposted",
   PV_SIGNATORY_CHANGED: "Signatory changed",
   PC_ROLE_APPROVED: "Approved",
   PC_ROLE_REJECTED: "Rejected",
@@ -87,6 +89,7 @@ export const KIND_ICON: Record<
   AUTHORISED_TWO: ShieldCheck,
   REJECTED: XCircle,
   POSTED: BookCheck,
+  UNPOSTED: BookX,
   PV_SIGNATORY_CHANGED: UserPen,
   PC_ROLE_APPROVED: CheckCircle2,
   PC_ROLE_REJECTED: XCircle,
@@ -169,6 +172,12 @@ export const KIND_TONE: Record<
     bg: "bg-indigo-50 dark:bg-indigo-900/20",
     ring: "ring-indigo-200 dark:ring-indigo-800/60",
     icon: "text-indigo-600 dark:text-indigo-400",
+  },
+  // A reversal, toned like the other undo steps.
+  UNPOSTED: {
+    bg: "bg-amber-50 dark:bg-amber-900/20",
+    ring: "ring-amber-200 dark:ring-amber-800/60",
+    icon: "text-amber-600 dark:text-amber-400",
   },
   PV_SIGNATORY_CHANGED: {
     bg: "bg-amber-50 dark:bg-amber-900/20",

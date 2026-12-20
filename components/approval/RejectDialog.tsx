@@ -19,12 +19,17 @@ interface RejectDialogProps {
   description?: string;
   onConfirm: (comment: string | undefined) => void;
   isPending?: boolean;
+  /** For other reversals that take an optional reason (e.g. unposting). */
+  confirmLabel?: string;
+  pendingLabel?: string;
+  placeholder?: string;
+  confirmClassName?: string;
 }
 
 /**
- * Confirmation dialog for rejecting a PV stage or PC role approval. The
- * comment is optional (per the workflow design): users can submit with
- * or without explaining themselves.
+ * Confirmation dialog for rejecting a PV stage or PC role approval, or any
+ * other step undone with a reason. The comment is optional (per the
+ * workflow design): users can submit with or without explaining themselves.
  */
 export function RejectDialog({
   open,
@@ -33,6 +38,10 @@ export function RejectDialog({
   description = "This will send the record back to draft and clear any signatures from later stages.",
   onConfirm,
   isPending,
+  confirmLabel = "Reject",
+  pendingLabel = "Rejecting…",
+  placeholder = "What needs to change before resubmission?",
+  confirmClassName = "bg-red-700 hover:bg-red-800",
 }: RejectDialogProps) {
   const [comment, setComment] = useState("");
 
@@ -61,7 +70,7 @@ export function RejectDialog({
             id="reject-comment"
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder="What needs to change before resubmission?"
+            placeholder={placeholder}
             rows={4}
             maxLength={1000}
             className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -73,9 +82,9 @@ export function RejectDialog({
           <AlertDialogAction
             disabled={isPending}
             onClick={() => onConfirm(comment.trim() || undefined)}
-            className="bg-red-700 hover:bg-red-800"
+            className={confirmClassName}
           >
-            {isPending ? "Rejecting…" : "Reject"}
+            {isPending ? pendingLabel : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

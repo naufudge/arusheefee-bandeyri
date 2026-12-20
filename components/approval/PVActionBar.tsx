@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   XCircle,
   BookCheck,
+  BookX,
 } from "lucide-react";
 import type { PVStatus } from "@prisma/client";
 import { useTRPC } from "@/lib/trpc";
@@ -52,6 +53,7 @@ export function PVActionBar({
   const canPost = useHasPermission(PERMISSIONS.PV_POST);
 
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [unpostOpen, setUnpostOpen] = useState(false);
   const [signatureOpen, setSignatureOpen] = useState(false);
   // When SIGNATURE_REQUIRED fires, stash which approval to retry after
   // the user uploads their signature.
@@ -139,6 +141,17 @@ export function PVActionBar({
       onError: (err) => handleApprovalError("post", err),
     }),
   );
+  const unpostMutation = useMutation(
+    trpc.pv.unpost.mutationOptions({
+      onSuccess: () => {
+        toast({ title: "Unposted — PV is back to approved" });
+        setUnpostOpen(false);
+        invalidate();
+      },
+      onError: (err) =>
+        toast({ title: "Unpost failed", description: err.message }),
+    }),
+  );
   const rejectMutation = useMutation(
     trpc.pv.reject.mutationOptions({
       onSuccess: () => {
@@ -161,6 +174,8 @@ export function PVActionBar({
   const showAuthOne = status === "PENDING_AUTHORISATION_ONE" && isAuthOne;
   const showAuthTwo = status === "PENDING_AUTHORISATION_TWO" && isAuthTwo;
   const showPost = canPost && status === "APPROVED";
+  // Whoever can post can undo a posting.
+  const showUnpost = canPost && status === "POSTED";
   const canReject = showVerify || showAuthOne || showAuthTwo;
 
   const anyPending =
@@ -170,6 +185,7 @@ export function PVActionBar({
     authOneMutation.isPending ||
     authTwoMutation.isPending ||
     postMutation.isPending ||
+    unpostMutation.isPending ||
     rejectMutation.isPending;
 
   // Nothing to render if the user can't take any action.
@@ -179,7 +195,8 @@ export function PVActionBar({
     !showVerify &&
     !showAuthOne &&
     !showAuthTwo &&
-    !showPost
+    !showPost &&
+    !showUnpost
   ) {
     return null;
   }
@@ -268,6 +285,18 @@ export function PVActionBar({
             Post
           </Button>
         )}
+        {showUnpost && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setUnpostOpen(true)}
+            disabled={anyPending}
+          >
+            <BookX className="size-3.5" />
+            Unpost
+          </Button>
+        )}
         {canReject && (
           <Button
             type="button"
@@ -289,6 +318,19 @@ export function PVActionBar({
         description="The PV will return to draft. Any signatures captured by later stages will be cleared."
         onConfirm={(comment) => rejectMutation.mutate({ pvNum, comment })}
         isPending={rejectMutation.isPending}
+      />
+
+      <RejectDialog
+        open={unpostOpen}
+        onOpenChange={setUnpostOpen}
+        title={`Unpost PV ${pvNum}?`}
+        description="It goes back to Approved and can be posted again. The posting signature comes off the PDF, and the timeline records who unposted it and why."
+        placeholder="Why is it being unposted? (e.g. posted against the wrong GL code)"
+        confirmLabel="Unpost"
+        pendingLabel="Unposting…"
+        confirmClassName="bg-amber-600 text-white hover:bg-amber-700"
+        onConfirm={(comment) => unpostMutation.mutate({ pvNum, comment })}
+        isPending={unpostMutation.isPending}
       />
 
       <SignatureRequiredModal

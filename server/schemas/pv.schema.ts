@@ -152,6 +152,12 @@ export const rejectPvSchema = z.object({
   comment: z.string().trim().max(1000).optional(),
 });
 
+// The reason is optional, as for a rejection; it's shown on the timeline.
+export const unpostPvSchema = z.object({
+  pvNum: z.string().min(1),
+  comment: z.string().trim().max(1000).optional(),
+});
+
 // Types
 export type GLDetailInput = z.infer<typeof glDetailSchema>;
 export type InvoiceInput = z.infer<typeof invoiceSchema>;

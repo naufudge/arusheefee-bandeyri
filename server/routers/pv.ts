@@ -8,6 +8,7 @@ import {
   yearFilterSchema,
   pvWorkflowActionSchema,
   rejectPvSchema,
+  unpostPvSchema,
   setPvSignatorySchema,
   pvProcurementPrefillSchema,
   pvRecurringPrefillSchema,
@@ -736,7 +737,7 @@ export const pvRouter = router({
 
   // Post an APPROVED PV. Permission-gated (`pv:post`) rather than
   // assignee-gated — any holder can post. Requires the actor to have a
-  // signature on file (stamped onto the PDF). Terminal: POSTED.
+  // signature on file (stamped onto the PDF). POSTED until unposted.
   post: permissionProcedure("pv:post")
     .input(pvWorkflowActionSchema)
     .mutation(async ({ ctx, input }) => {
@@ -775,6 +776,58 @@ export const pvRouter = router({
           },
           include: pvInclude,
         });
+      });
+    }),
+
+  // Undo a posting: back to APPROVED, ready to post again. Same gate as
+  // posting. Clears the posting stamp (and its signature on the PDF), and
+  // records the step on the timeline with the optional reason.
+  unpost: permissionProcedure("pv:post")
+    .input(unpostPvSchema)
+    .mutation(async ({ ctx, input }) => {
+      const pv = await ctx.prisma.pV.findUnique({
+        where: { pvNum: input.pvNum },
+      });
+      if (!pv) {
+        throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
+      }
+      if (pv.status !== "POSTED") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only a posted PV can be unposted.",
+        });
+      }
+
+      // The posting date goes only if posting set it; one typed in by hand
+      // (or imported) stays.
+      const postingDateFromPost =
+        pv.postingDate !== null &&
+        pv.postedAt !== null &&
+        pv.postingDate.getTime() === pv.postedAt.getTime();
+
+      return ctx.prisma.$transaction(async (tx) => {
+        // Guarded on POSTED, so two people unposting at once can't both log it.
+        const { count } = await tx.pV.updateMany({
+          where: { id: pv.id, status: "POSTED" },
+          data: {
+            status: "APPROVED",
+            postedAt: null,
+            postedById: null,
+            ...(postingDateFromPost && { postingDate: null }),
+          },
+        });
+        if (count === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "This PV was just changed. Reload and try again." });
+        }
+        await tx.approvalEvent.create({
+          data: {
+            kind: "UNPOSTED",
+            pvId: pv.id,
+            actorId: ctx.session.user.id,
+            comment: input.comment || null,
+          },
+        });
+        return tx.pV.findUniqueOrThrow({ where: { id: pv.id }, include: pvInclude });
       });
     }),
 

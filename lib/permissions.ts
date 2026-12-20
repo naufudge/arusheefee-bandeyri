@@ -25,9 +25,9 @@ export const PERMISSIONS = {
   PV_DELETE: "pv:delete",
   PV_EXPORT: "pv:export",
   PV_IMPORT: "pv:import",
-  // Post an APPROVED PV (terminal POSTED state). Holders can post any
-  // approved voucher; posting requires the actor to have a signature on
-  // file (it's stamped onto the PDF).
+  // Post an APPROVED PV (POSTED state), or unpost a POSTED one back to
+  // APPROVED. Holders can post any approved voucher; posting requires the
+  // actor to have a signature on file (it's stamped onto the PDF).
   PV_POST: "pv:post",
   // Override: edit a PV after it has left DRAFT (sent for verification or
   // further along the workflow). Holders bypass the lock that normally
@@ -264,7 +264,7 @@ export const PERMISSION_GROUPS: {
         key: PERMISSIONS.PV_POST,
         label: "Post voucher",
         description:
-          "Post an approved voucher (terminal Posted state). Stamps the poster's signature and posting date onto the PDF.",
+          "Post an approved voucher, stamping the poster's signature and posting date onto the PDF. Also unpost a posted voucher back to Approved, with an optional reason on its timeline.",
       },
       {
         key: PERMISSIONS.PV_EDIT_LOCKED,

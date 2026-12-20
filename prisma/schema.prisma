@@ -184,8 +184,9 @@ model PV {
   rejectionComment  String?
 
   // ----- Posting -----
-  // After a PV is APPROVED, a `pv:post` holder posts it (terminal POSTED
-  // status). `postedAt` gates the posted signature on the PDF.
+  // After a PV is APPROVED, a `pv:post` holder posts it (POSTED status), and
+  // can unpost it back to APPROVED. `postedAt` gates the posted signature
+  // on the PDF.
   postedAt   DateTime?
   postedById String?
 
@@ -1360,6 +1361,7 @@ enum ApprovalEventKind {
   AUTHORISED_TWO
   REJECTED
   POSTED
+  UNPOSTED
   PV_SIGNATORY_CHANGED
   PC_ROLE_APPROVED
   PC_ROLE_REJECTED
