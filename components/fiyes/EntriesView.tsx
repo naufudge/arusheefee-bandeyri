@@ -7,6 +7,7 @@ import {
   enteredLines,
   filledLines,
   formRows,
+  isAmountColumn,
   type FiyesAmount,
   type FiyesEntries,
   type FiyesFormCode,
@@ -104,7 +105,7 @@ function CardHeader({ form, note }: { form: FiyesFormDef; note?: string }) {
   );
 }
 
-/** A lines form with amounts (e.g. F03), every line shown. */
+/** A lines form with amounts, every line shown. */
 export function LinesCard({ form, entries }: { form: LinesForm; entries: FiyesEntries }) {
   return (
     <section className="rounded-md border bg-card">
@@ -133,8 +134,10 @@ export function RowsCard({ form, entries }: { form: RowsForm; entries: FiyesEntr
             <div className="mb-2 font-mono text-[11px] text-muted-foreground">#{i + 1}</div>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-4">
               {columns.map((c) => {
-                const v = columnValue(c, row);
-                const numeric = c.type === "money" || c.type === "closing";
+                const raw = columnValue(c, row);
+                const numeric = isAmountColumn(c) || c.type === "computed";
+                // Dates are stored YYYY-MM-DD; shown as the forms print them.
+                const v = c.type === "date" && typeof raw === "string" && raw ? raw.split("-").reverse().join(".") : raw;
                 return (
                   <div key={c.key} className={cn("min-w-0", c.wide && "col-span-2")}>
                     <dt className="text-[11px] text-muted-foreground">{c.header.replace(/\*$/, "")}</dt>
@@ -142,7 +145,7 @@ export function RowsCard({ form, entries }: { form: RowsForm; entries: FiyesEntr
                       className={cn(
                         "break-words text-sm",
                         numeric && "font-mono tabular-nums",
-                        c.type === "closing" && "font-semibold",
+                        c.type === "computed" && "font-semibold",
                         c.type === "code" && "font-mono text-xs leading-5",
                       )}
                     >

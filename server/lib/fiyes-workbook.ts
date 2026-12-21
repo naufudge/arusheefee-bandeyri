@@ -4,8 +4,8 @@ import { XlsxTemplate, type CellValue } from "./xlsx-template";
 import {
   FIYES_BA,
   monthBounds,
+  computedValue,
   readEntries,
-  rowClosing,
   type FiyesColumn,
   type FiyesEntries,
   type FiyesFormCode,
@@ -168,7 +168,7 @@ function fillCashOnHand(book: XlsxTemplate, ret: FiyesReturnData) {
 }
 
 /**
- * A form of fixed lines (F01, F03): each line's amounts go in its Data_Entry
+ * A form of fixed lines (F01): each line's amounts go in its Data_Entry
  * row; the approval sheet already points at them. Zero is the template's own
  * value, so an untouched form stays as issued.
  */
@@ -187,10 +187,17 @@ function cellValue(c: FiyesColumn, row: FiyesRowValues): CellValue {
   switch (c.type) {
     case "ba":
       return FIYES_BA;
-    case "closing":
-      return rowClosing(row);
+    case "computed":
+      return computedValue(c, row);
     case "money":
+    case "mvr":
       return round2(typeof v === "number" ? v : 0);
+    case "date": {
+      // As text: the templates format these cells as General, so a date
+      // serial would print as a bare number.
+      const m = typeof v === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
+      return m ? `${m[3]}.${m[2]}.${m[1]}` : "-";
+    }
     default: {
       // The templates fill a cell with no value with "-".
       const text = typeof v === "string" ? v.trim() : "";
@@ -201,7 +208,7 @@ function cellValue(c: FiyesColumn, row: FiyesRowValues): CellValue {
 }
 
 /**
- * A form of rows (F04, F05, F12, F06). With none, the template's own nil
+ * A form of rows (F3B–F3H, F04, F05, F12, F06). With none, the template's own nil
  * content stays. Otherwise its Data_Entry rows become exactly the entered
  * rows, and the approval table gets a formula row for each, padded with
  * blank rows to its template size and growing (moving the signature block

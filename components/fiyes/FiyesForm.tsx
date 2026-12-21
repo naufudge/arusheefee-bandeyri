@@ -43,8 +43,10 @@ import {
   formsFor,
   isLinesForm,
   isRowsForm,
+  linesForms,
   monthBounds,
   parsePeriod,
+  rowsForms,
   periodHasStarted,
   periodKey,
   periodLabel,
@@ -59,8 +61,11 @@ import {
   LinesEditor,
   LinesFormCard,
   RowsFormCard,
+  amountText,
+  carriedRows,
   entriesInput,
   filledLinesText,
+  type CarryView,
   linesDefaults,
   rowsDefaults,
   useFilledLines,
@@ -192,25 +197,69 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
   const taken = !isEdit && (existing ?? []).some((r) => r.period === key);
   const started = periodHasStarted(period);
 
+  // ----- Last month's closings: this month's openings, locked -----
+  // The server sets them too, on every save and on send.
+  const { data: carry, isFetched: carryChecked } = useQuery({
+    ...trpc.fiyes.carryForward.queryOptions({ year, month }),
+    enabled: kind === "MONTHLY",
+  });
+  const carriedPettyCash = kind === "MONTHLY" ? (carry?.pettyCash ?? null) : null;
+
   // ----- F01 petty cash, calculated as the register export counts it -----
   const { data: balances, isFetching: balancesLoading } = useQuery({
     ...trpc.fiyes.pettyCashBalances.queryOptions({ year, month }),
     enabled: kind === "MONTHLY",
   });
-  // Fill the figures once per period on a new return; an edit keeps what's stored.
+  // Fill the figures once per period on a new return; an edit keeps what's
+  // stored. A carried opening is left to last month's closing.
   const filledFor = useRef<string | null>(isEdit ? key : null);
   useEffect(() => {
-    if (!balances || kind !== "MONTHLY" || filledFor.current === key) return;
+    if (!balances || kind !== "MONTHLY" || !carryChecked || filledFor.current === key) return;
     filledFor.current = key;
-    setValue("pettyCashOpening", String(balances.opening.balance), { shouldDirty: true });
+    if (carry?.pettyCash == null) setValue("pettyCashOpening", String(balances.opening.balance), { shouldDirty: true });
     setValue("pettyCashClosing", String(balances.closing.balance), { shouldDirty: true });
-  }, [balances, kind, key, setValue]);
+  }, [balances, carry, carryChecked, kind, key, setValue]);
   const opening = useWatch({ control, name: "pettyCashOpening" });
   const closing = useWatch({ control, name: "pettyCashClosing" });
+  const bounds = monthBounds(year, month);
+
+  // Keep the locked openings equal to last month's closings.
+  useEffect(() => {
+    if (!carry || kind !== "MONTHLY") return;
+    if (carry.pettyCash !== null && toNumber(getValues("pettyCashOpening")) !== carry.pettyCash) {
+      setValue("pettyCashOpening", String(carry.pettyCash), { shouldDirty: true });
+    }
+    for (const f of linesForms("MONTHLY")) {
+      const rule = f.content.carry;
+      const closings = carry.lines[f.code];
+      if (!rule || !closings) continue;
+      for (const [line, closingAmount] of Object.entries(closings)) {
+        const name = `lines.${f.code}.${line}.${rule.to}` as const;
+        if ((toNumber(getValues(name)) ?? 0) !== closingAmount) setValue(name, amountText(closingAmount), { shouldDirty: true });
+      }
+    }
+  }, [carry, kind, getValues, setValue]);
+  // A new return starts with last month's bank accounts and loans, once per period.
+  const copiedFor = useRef<string | null>(isEdit ? key : null);
+  useEffect(() => {
+    if (isEdit || kind !== "MONTHLY" || !carry || copiedFor.current === key) return;
+    copiedFor.current = key;
+    for (const f of rowsForms("MONTHLY")) {
+      const rows = carry.rowsToCopy[f.code];
+      if (f.content.carry && rows?.length) setValue(`rows.${f.code}`, carriedRows(f.content, rows), { shouldDirty: true });
+    }
+  }, [carry, isEdit, kind, key, setValue]);
+
+  // With a carried opening, only the closing can follow the register.
   const differs =
     balances != null &&
-    (toNumber(opening) !== balances.opening.balance || toNumber(closing) !== balances.closing.balance);
-  const bounds = monthBounds(year, month);
+    ((carriedPettyCash === null && toNumber(opening) !== balances.opening.balance) ||
+      toNumber(closing) !== balances.closing.balance);
+  const useCalculated = () => {
+    if (!balances) return;
+    if (carriedPettyCash === null) setValue("pettyCashOpening", String(balances.opening.balance), { shouldDirty: true });
+    setValue("pettyCashClosing", String(balances.closing.balance), { shouldDirty: true });
+  };
 
   // ----- Save -----
   const onSaved = (result: { period: string }) => {
@@ -274,7 +323,7 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
             <div className="mb-5 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Return type">
               {(
                 [
-                  ["MONTHLY", "Monthly return", "F01 Cash on Hand, F03, F04, F05 and F12"],
+                  ["MONTHLY", "Monthly return", "F01 Cash on Hand, F3B–F3H receivables, F04, F05 and F12"],
                   ["YEARLY", "Year-end return", "The two F06 forms and F19 Payables"],
                 ] as const
               ).map(([value, title, sub]) => (
@@ -479,10 +528,7 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
                     differs && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setValue("pettyCashOpening", String(balances.opening.balance), { shouldDirty: true });
-                          setValue("pettyCashClosing", String(balances.closing.balance), { shouldDirty: true });
-                        }}
+                        onClick={useCalculated}
                         className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline-offset-4 hover:underline"
                       >
                         <Calculator className="size-3.5" />
@@ -516,37 +562,51 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
                         ["pettyCashOpening", `Amount as at ${formatDmy(bounds.first)}`, balances?.opening],
                         ["pettyCashClosing", `Amount as at ${formatDmy(bounds.last)}`, balances?.closing],
                       ] as const
-                    ).map(([name, label, calc]) => (
-                      <FormField
-                        key={name}
-                        control={control}
-                        name={name}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{label}</FormLabel>
-                            <FormControl>
-                              <div className="relative">
-                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                                  MVR
-                                </span>
-                                <Input {...field} inputMode="decimal" className="pl-12 text-right font-mono tabular-nums" placeholder="0.00" />
-                              </div>
-                            </FormControl>
-                            <FormDescription className="text-xs tabular-nums">
-                              {balancesLoading && !calc
-                                ? "Calculating…"
-                                : calc
-                                  ? `Register: ${money(calc.opening)} + ${money(calc.received)} top-ups − ${money(calc.paid)} paid = ${money(calc.balance)}`
-                                  : " "}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    ))}
+                    ).map(([name, label, calc]) => {
+                      // The opening is last month's closing once that return exists.
+                      const carried = name === "pettyCashOpening" ? carriedPettyCash : null;
+                      return (
+                        <FormField
+                          key={name}
+                          control={control}
+                          name={name}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{label}</FormLabel>
+                              <FormControl>
+                                <div className="relative">
+                                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                                    MVR
+                                  </span>
+                                  {carried !== null ? (
+                                    <Input
+                                      readOnly
+                                      value={money(carried)}
+                                      className="border-dashed bg-muted/40 pl-12 text-right font-mono tabular-nums text-muted-foreground"
+                                    />
+                                  ) : (
+                                    <Input {...field} inputMode="decimal" className="pl-12 text-right font-mono tabular-nums" placeholder="0.00" />
+                                  )}
+                                </div>
+                              </FormControl>
+                              <FormDescription className="text-xs tabular-nums">
+                                {carried !== null
+                                  ? `The closing on ${carry?.label}'s return`
+                                  : balancesLoading && !calc
+                                    ? "Calculating…"
+                                    : calc
+                                      ? `Register: ${money(calc.opening)} + ${money(calc.received)} top-ups − ${money(calc.paid)} paid = ${money(calc.balance)}`
+                                      : " "}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      );
+                    })}
                   </div>
 
-                  <OtherCash form={form} control={control} bounds={bounds} />
+                  <OtherCash form={form} control={control} bounds={bounds} carry={carry} />
                 </FormCard>
               );
             }
@@ -600,7 +660,9 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
               );
             }
             if (isLinesForm(form)) return <LinesFormCard key={form.code} form={form} control={control} />;
-            if (isRowsForm(form)) return <RowsFormCard key={form.code} form={form} control={control} />;
+            if (isRowsForm(form)) {
+              return <RowsFormCard key={form.code} form={form} control={control} carry={kind === "MONTHLY" ? carry : null} />;
+            }
             return null;
           })}
         </div>
@@ -625,10 +687,12 @@ function OtherCash({
   form,
   control,
   bounds,
+  carry,
 }: {
   form: FiyesLinesForm;
   control: Control<FiyesFormValues>;
   bounds: { first: Date; last: Date };
+  carry?: CarryView | null;
 }) {
   const bodyId = useId();
   const filled = useFilledLines(control, form);
@@ -658,7 +722,12 @@ function OtherCash({
       </div>
       {shown && (
         <div id={bodyId} className="mt-3">
-          <LinesEditor form={form} control={control} bounds={bounds} />
+          <LinesEditor form={form} control={control} bounds={bounds} carry={carry} />
+          {carry && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Opening amounts are the closings on {carry.label}&apos;s return.
+            </p>
+          )}
         </div>
       )}
     </div>

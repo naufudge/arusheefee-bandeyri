@@ -14,8 +14,10 @@ export type FiyesColumnType =
   | "text"
   | "code" // an account number or SAP code
   | "currency" // 3-letter code
+  | "date" // stored YYYY-MM-DD, written dd.mm.yyyy
   | "money"
-  | "closing"; // opening + receipts − payments of the same row; not entered
+  | "mvr" // an amount in MVR: the row's amount when its currency is MVR
+  | "computed"; // plus − minus of the same row's columns; not entered
 
 export type FiyesColumn = {
   key: string;
@@ -28,6 +30,11 @@ export type FiyesColumn = {
   hint?: string;
   /** A wider input on the return form. */
   wide?: boolean;
+  /** "computed": the columns added and taken away. */
+  plus?: readonly string[];
+  minus?: readonly string[];
+  /** "mvr": the row's amount, currency and date columns. */
+  mvrOf?: { amount: string; currency: string; date: string };
 };
 
 export type FiyesLine = {
@@ -36,7 +43,7 @@ export type FiyesLine = {
   row: number;
   /** The template's label, checked before filling. */
   label: string;
-  /** The template's own key for the line (F03's "M3.01"). */
+  /** The template's own key for the line, if it prints one. */
   ref?: string;
   /** F01 petty cash: calculated from the register and stored in its own columns. */
   calculated?: boolean;
@@ -52,12 +59,14 @@ export type FiyesAmount = {
 
 export type FiyesLinesContent = {
   type: "lines";
-  /** Where the template prints each line's label (and F03's key). */
+  /** Where the template prints each line's label (and key, if any). */
   labelCol: string;
   refCol?: string;
   nonNegative?: boolean;
   amounts: readonly FiyesAmount[];
   lines: readonly FiyesLine[];
+  /** Each line's `to` amount is last month's `from` amount (see applyCarry). */
+  carry?: { from: string; to: string };
 };
 
 export type FiyesRowsContent = {
@@ -70,6 +79,11 @@ export type FiyesRowsContent = {
   /** The Approval_Template table; it keeps at least this many rows. */
   approval: { first: number; last: number };
   columns: readonly FiyesColumn[];
+  /**
+   * A row's `to` column is last month's `from` for the row with the same
+   * `match` columns (see applyCarry); those columns must be unique.
+   */
+  carry?: { match: readonly string[]; from: string; to: string };
 };
 
 export type FiyesContent =
@@ -101,6 +115,50 @@ const CONTINGENT_COLUMNS = [
   { key: "mvr", col: "D", header: "MVR", type: "money" },
 ] as const;
 
+// Opening + receipts − payments (F12, F06).
+const CLOSING = { type: "computed", plus: ["opening", "receipts"], minus: ["payments"] } as const;
+
+// F3B–F3E (F03's successors) share a layout: one row per receivable.
+const RECEIVABLE_COLUMNS = [
+  { key: "date", col: "A", header: "Date", type: "date", required: true },
+  { key: "payee", col: "B", header: "Payee", type: "text", required: true },
+  { key: "purpose", col: "C", header: "Purpose", type: "text", wide: true },
+  { key: "ba", col: "D", header: "BA", type: "ba" },
+  { key: "currency", col: "E", header: "Currency", type: "currency", required: true },
+  { key: "amount", col: "F", header: "Amount", type: "money" },
+  {
+    key: "amountMvr",
+    col: "G",
+    header: "Amount in MVR",
+    type: "mvr",
+    hint: "At MMA's rate for the date",
+    mvrOf: { amount: "amount", currency: "currency", date: "date" },
+  },
+] as const;
+
+function receivableForm<const C extends string, const T extends string, const F extends string>(
+  code: C,
+  title: T,
+  file: F,
+  approvedCol: string,
+) {
+  return {
+    code,
+    title,
+    kind: "MONTHLY",
+    file,
+    signature: { entered: "A", approved: approvedCol, labelRow: 9 },
+    content: {
+      type: "rows",
+      noun: ["receivable", "receivables"],
+      total: "amountMvr",
+      data: { first: 3, last: 3 },
+      approval: { first: 7, last: 7 },
+      columns: RECEIVABLE_COLUMNS,
+    },
+  } as const;
+}
+
 export const FIYES_FORMS = [
   {
     code: "F01",
@@ -124,27 +182,75 @@ export const FIYES_FORMS = [
         { key: "cashAdvance", row: 7, label: "Cash Advance Money" },
         { key: "otherCash", row: 8, label: "Other Cash" },
       ],
+      carry: { from: "closing", to: "opening" },
+    },
+  },
+  // F03 Receivables was split into these six (December 2026).
+  receivableForm("F3B", "F3B Revenue Receivable - Non-Tax", "F3B Revenue Receivable - Non-Tax.xlsx", "F"),
+  receivableForm("F3C", "F3C Deposit Receivables", "F3C Deposit Receivables.xlsx", "F"),
+  receivableForm("F3D", "F3D Prepayment Receivables", "F3D Prepayment Receivables.xlsx", "E"),
+  receivableForm("F3E", "F3E Other Receivables", "F3E Other Receivables.xlsx", "F"),
+  {
+    code: "F3G",
+    title: "F3G Scheme Receivables",
+    kind: "MONTHLY",
+    file: "F3G Scheme Receivables.xlsx",
+    signature: { entered: "A", approved: "G", labelRow: 9 },
+    content: {
+      type: "rows",
+      noun: ["scheme", "schemes"],
+      total: "balance",
+      data: { first: 3, last: 3 },
+      approval: { first: 7, last: 7 },
+      columns: [
+        { key: "schemeName", col: "A", header: "Scheme Name", type: "text", required: true, wide: true },
+        { key: "ba", col: "B", header: "Implementing Agency BA", type: "ba" },
+        { key: "fundsReceived", col: "C", header: "Total Funds Received by Government", type: "money" },
+        { key: "interest", col: "D", header: "Total Interest Charged", type: "money" },
+        { key: "fundsReturned", col: "E", header: "Funds Returned to the Government", type: "money" },
+        { key: "fees", col: "F", header: "Fees", type: "money" },
+        {
+          key: "balance",
+          col: "G",
+          header: "Total Fund Balance",
+          type: "computed",
+          plus: ["fundsReceived", "interest"],
+          minus: ["fundsReturned", "fees"],
+        },
+        { key: "dueUnpaid", col: "H", header: "Due and Unpaid", type: "money" },
+      ],
     },
   },
   {
-    code: "F03",
-    title: "F03 Receivables",
+    code: "F3H",
+    title: "F3H Loan Receivables",
     kind: "MONTHLY",
-    file: "F03 Receivables.xlsx",
-    signature: { entered: "A", approved: "C", labelRow: 14 },
+    file: "F3H Loan Receivables.xlsx",
+    signature: { entered: "A", approved: "G", labelRow: 9 },
     content: {
-      type: "lines",
-      labelCol: "B",
-      refCol: "A",
-      amounts: [{ key: "amount", col: "D", label: "Amount MVR" }],
-      lines: [
-        { key: "revenueTax", row: 3, ref: "M3.01", label: "Revenue Receivables- Tax" },
-        { key: "revenueNonTax", row: 4, ref: "M3.02", label: "Revenue Receivables- Non-Tax" },
-        { key: "deposits", row: 5, ref: "M3.03", label: "Deposits Receivables" },
-        { key: "prepayments", row: 6, ref: "M3.04", label: "Prepayment Receivables" },
-        { key: "other", row: 7, ref: "M3.05", label: "Other Receivables" },
-        { key: "doubtfulDebts", row: 8, ref: "M3.06", label: "Provisions for Doubtful Debts" },
+      type: "rows",
+      noun: ["loan", "loans"],
+      total: "closing",
+      data: { first: 3, last: 3 },
+      approval: { first: 7, last: 7 },
+      columns: [
+        { key: "ba", col: "A", header: "BA", type: "ba" },
+        { key: "loanName", col: "B", header: "Loan Name/Type", type: "text", required: true, wide: true },
+        { key: "opening", col: "C", header: "Opening Balance", type: "money" },
+        { key: "disbursements", col: "D", header: "Disbursements", type: "money" },
+        { key: "repayments", col: "E", header: "Repayments", type: "money" },
+        { key: "others", col: "F", header: "Others", type: "money" },
+        {
+          key: "closing",
+          col: "G",
+          header: "Closing Balance",
+          type: "computed",
+          plus: ["opening", "disbursements", "others"],
+          minus: ["repayments"],
+        },
+        { key: "dueUnpaid", col: "H", header: "Due and Unpaid", type: "money" },
       ],
+      carry: { match: ["loanName"], from: "closing", to: "opening" },
     },
   },
   {
@@ -198,8 +304,9 @@ export const FIYES_FORMS = [
         { key: "opening", col: "G", header: "Opening Balance", type: "money" },
         { key: "receipts", col: "H", header: "Receipts", type: "money" },
         { key: "payments", col: "I", header: "Payments", type: "money" },
-        { key: "closing", col: "J", header: "Closing Balance", type: "closing" },
+        { key: "closing", col: "J", header: "Closing Balance", ...CLOSING },
       ],
+      carry: { match: ["accountNumber"], from: "closing", to: "opening" },
     },
   },
   {
@@ -225,7 +332,7 @@ export const FIYES_FORMS = [
         { key: "opening", col: "H", header: "Opening Balance (MVR)", type: "money" },
         { key: "receipts", col: "I", header: "Receipts (MVR)", type: "money" },
         { key: "payments", col: "J", header: "Payments (MVR)", type: "money" },
-        { key: "closing", col: "K", header: "Closing Balance (MVR)", type: "closing" },
+        { key: "closing", col: "K", header: "Closing Balance (MVR)", ...CLOSING },
       ],
     },
   },
@@ -256,7 +363,7 @@ export const FIYES_FORMS = [
         { key: "opening", col: "M", header: "Opening Balance", type: "money" },
         { key: "receipts", col: "N", header: "Receipts", type: "money" },
         { key: "payments", col: "O", header: "Payments", type: "money" },
-        { key: "closing", col: "P", header: "Closing Balance", type: "closing" },
+        { key: "closing", col: "P", header: "Closing Balance", ...CLOSING },
       ],
     },
   },
@@ -293,8 +400,15 @@ export const rowsForms = (kind: FiyesKind) => (formsFor(kind) as FiyesFormDef[])
 /** The lines entered by hand (F01's petty cash is calculated). */
 export const enteredLines = (c: FiyesLinesContent) => c.lines.filter((l) => !l.calculated);
 
-/** The columns entered by hand (BA is fixed, closing balances are worked out). */
-export const enteredColumns = (c: FiyesRowsContent) => c.columns.filter((col) => col.type !== "ba" && col.type !== "closing");
+/** The columns entered by hand (BA is fixed, computed ones are worked out). */
+export const enteredColumns = (c: FiyesRowsContent) => c.columns.filter((col) => col.type !== "ba" && col.type !== "computed");
+
+/** Columns holding amounts, stored as numbers. */
+export const isAmountColumn = (c: FiyesColumn) => c.type === "money" || c.type === "mvr";
+
+/** A stored date (YYYY-MM-DD) that's a real day. */
+export const isIsoDay = (s: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 
 // ----- Entered values -----
 // Stored as FiyesReturn.entries (validated by server/schemas/fiyes.schema.ts):
@@ -338,27 +452,129 @@ export function readEntries(kind: FiyesKind, raw: unknown): FiyesEntries {
     const stored = Array.isArray(rows[form.code]) ? (rows[form.code] as unknown[]) : [];
     out.rows[form.code as FiyesFormCode] = stored.map((r) => {
       const row = asRecord(r);
-      return Object.fromEntries(
+      const clean: FiyesRowValues = Object.fromEntries(
         enteredColumns(form.content).map((c) => {
-          if (c.type === "money") return [c.key, round2(asNumber(row[c.key]))];
+          if (isAmountColumn(c)) return [c.key, round2(asNumber(row[c.key]))];
           const text = asText(row[c.key]);
+          if (c.type === "date") return [c.key, isIsoDay(text) ? text : ""];
           return [c.key, c.type === "currency" ? text.toUpperCase() : text];
         }),
       );
+      // An MVR amount in MVR is the amount itself.
+      for (const c of form.content.columns) {
+        if (c.type === "mvr" && c.mvrOf && clean[c.mvrOf.currency] === "MVR") clean[c.key] = clean[c.mvrOf.amount];
+      }
+      return clean;
     });
   }
   return out;
 }
 
-/** A row's closing balance: opening + receipts − payments. */
-export const rowClosing = (row: FiyesRowValues) =>
-  round2(asNumber(row.opening) + asNumber(row.receipts) - asNumber(row.payments));
+/** A computed column's value: its plus columns less its minus columns. */
+export function computedValue(c: FiyesColumn, row: FiyesRowValues): number {
+  const sum = (keys: readonly string[] = []) => keys.reduce((s, k) => s + asNumber(row[k]), 0);
+  return round2(sum(c.plus) - sum(c.minus));
+}
 
 /** A row's value for a column, as the form shows it. */
 export function columnValue(c: FiyesColumn, row: FiyesRowValues): string | number {
   if (c.type === "ba") return FIYES_BA;
-  if (c.type === "closing") return rowClosing(row);
-  return row[c.key] ?? (c.type === "money" ? 0 : "");
+  if (c.type === "computed") return computedValue(c, row);
+  return row[c.key] ?? (isAmountColumn(c) ? 0 : "");
+}
+
+// ----- Carrying balances forward -----
+// A month's openings are last month's closings: F01's lines and petty cash,
+// and F12's and F3H's rows matched on their carry.match columns.
+
+export type FiyesCarry = {
+  /** The return they come from, e.g. "2026-10". */
+  period: string;
+  /** F01 petty cash closing; null when it wasn't entered. */
+  pettyCash: number | null;
+  /** Form code → line key → last month's closing. */
+  lines: Record<string, Record<string, number>>;
+  /** Form code → carryKey → last month's closing. */
+  rows: Record<string, Record<string, number>>;
+  /** Form code → last month's rows, to start a new return from. */
+  rowsToCopy: Record<string, FiyesRowValues[]>;
+};
+
+export function previousMonth(year: number, month: number): { year: number; month: number } {
+  return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
+}
+
+/** What a carried row is matched on: its match columns, trimmed, ignoring case; "" if any is blank. */
+export function carryKey(content: FiyesRowsContent, row: FiyesRowValues): string {
+  if (!content.carry) return "";
+  const parts = content.carry.match.map((k) => asText(row[k]).toLowerCase());
+  return parts.some((p) => p === "") ? "" : parts.join("|");
+}
+
+/** The closings a monthly return hands to the next month. */
+export function carryFrom(prev: { period: string; pettyCashClosing: number | null; entries: FiyesEntries }): FiyesCarry {
+  const carry: FiyesCarry = {
+    period: prev.period,
+    pettyCash: prev.pettyCashClosing === null ? null : round2(prev.pettyCashClosing),
+    lines: {},
+    rows: {},
+    rowsToCopy: {},
+  };
+  for (const form of linesForms("MONTHLY")) {
+    const c = form.content.carry;
+    if (!c) continue;
+    const values = prev.entries.lines[form.code as FiyesFormCode] ?? {};
+    carry.lines[form.code] = Object.fromEntries(enteredLines(form.content).map((l) => [l.key, round2(values[l.key]?.[c.from] ?? 0)]));
+  }
+  for (const form of rowsForms("MONTHLY")) {
+    const c = form.content.carry;
+    const from = form.content.columns.find((col) => col.key === c?.from);
+    if (!c || !from) continue;
+    const rows = formRows(form, prev.entries);
+    const closings: Record<string, number> = {};
+    for (const row of rows) {
+      const key = carryKey(form.content, row);
+      // A duplicate (refused since) keeps the first.
+      if (key && !(key in closings)) closings[key] = asNumber(columnValue(from, row));
+    }
+    carry.rows[form.code] = closings;
+    carry.rowsToCopy[form.code] = rows.map((row) =>
+      Object.fromEntries(
+        enteredColumns(form.content).map((col) => [
+          col.key,
+          col.key === c.to ? asNumber(columnValue(from, row)) : isAmountColumn(col) ? 0 : row[col.key] ?? "",
+        ]),
+      ),
+    );
+  }
+  return carry;
+}
+
+/** Entries with every carried opening set to last month's closing (a new object). */
+export function applyCarry(entries: FiyesEntries, carry: FiyesCarry | null): FiyesEntries {
+  if (!carry) return entries;
+  const out: FiyesEntries = { lines: { ...entries.lines }, rows: { ...entries.rows } };
+  for (const form of linesForms("MONTHLY")) {
+    const c = form.content.carry;
+    const closings = carry.lines[form.code];
+    if (!c || !closings) continue;
+    const code = form.code as FiyesFormCode;
+    const values = entries.lines[code] ?? {};
+    out.lines[code] = Object.fromEntries(
+      Object.entries(values).map(([line, amounts]) => [line, line in closings ? { ...amounts, [c.to]: closings[line] } : amounts]),
+    );
+  }
+  for (const form of rowsForms("MONTHLY")) {
+    const c = form.content.carry;
+    const closings = carry.rows[form.code];
+    if (!c || !closings) continue;
+    const code = form.code as FiyesFormCode;
+    out.rows[code] = (entries.rows[code] ?? []).map((row) => {
+      const key = carryKey(form.content, row);
+      return key && key in closings ? { ...row, [c.to]: closings[key] } : row;
+    });
+  }
+  return out;
 }
 
 /** Lines with an amount other than zero. */

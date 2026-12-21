@@ -137,31 +137,40 @@ function Cell({ t, X, Y, s }: { t: Txt } & Place) {
   );
 }
 
-// A signature image in the "Signature:" row, after the label, within the
-// signatory's half of the block.
+// A signature image in the "Signature:" row, under the label and lined up
+// with the name below it, the same for both signatories. (A label set at the
+// row's foot, as on F06 Imprest Account, gets it just above instead.)
 function Signature({ data, col, src, X, Y, s }: { data: FiyesPdfPayload; col: string; src: string | null } & Place) {
   if (!src) return null;
   const { layout, signatureRow, signatureColumns } = data;
-  const top = layout.rowY[signatureRow];
-  const height = layout.rowH[signatureRow];
-  if (top === undefined || height === undefined) return null;
+  const rowTop = layout.rowY[signatureRow];
+  const rowH = layout.rowH[signatureRow];
+  if (rowTop === undefined || rowH === undefined) return null;
 
-  const label = layout.texts.find((t) => t.y === top && t.x === layout.colX[col]);
-  const start = layout.colX[col] + (label ? carlitoWidth(label.text, label.bold, label.size) + PAD * 2 + 4 : 60);
+  const label = layout.texts.find((t) => t.y === rowTop && t.x === layout.colX[col]);
+  const labelLine = label ? PAD + label.size * LINE_BOX : 0;
+  const atFoot = label?.valign === "bottom";
+  const top = atFoot ? rowTop + 2 : rowTop + labelLine + 1;
+  const height = Math.max(12, rowH - labelLine - 3);
+
+  const left = layout.colX[col] + PAD;
   const otherX = layout.colX[col === signatureColumns.entered ? signatureColumns.approved : signatureColumns.entered];
   const end = otherX > layout.colX[col] ? otherX - 6 : layout.width;
-  const width = Math.max(40, Math.min(170, end - start));
+  const width = Math.max(40, Math.min(200, end - left));
   return (
     // eslint-disable-next-line jsx-a11y/alt-text
     <Image
       src={src}
       style={{
         position: "absolute",
-        left: X(start),
-        top: Y(top + 2),
+        left: X(left),
+        top: Y(top),
         width: width * s,
-        height: (height - 4) * s,
+        height: height * s,
         objectFit: "contain",
+        // Pinned to the left (and to the label), never centred in the box.
+        objectPositionX: 0,
+        objectPositionY: atFoot ? "100%" : 0,
       }}
     />
   );

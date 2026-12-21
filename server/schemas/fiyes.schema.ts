@@ -1,13 +1,16 @@
 import { z } from "zod";
 import {
   FIYES_FORM_CODES,
+  carryKey,
   enteredColumns,
   enteredLines,
+  isIsoDay,
   linesForms,
   rowsForms,
   type FiyesColumn,
   type FiyesKind,
   type FiyesLinesContent,
+  type FiyesRowValues,
   type FiyesRowsContent,
 } from "@/lib/fiyes";
 
@@ -22,9 +25,13 @@ const staffId = z.string().cuid().nullable();
 const signedAmount = z.number().finite().min(-1_000_000_000_000).max(1_000_000_000_000);
 
 function columnSchema(c: FiyesColumn) {
-  if (c.type === "money") return signedAmount;
+  if (c.type === "money" || c.type === "mvr") return signedAmount;
   if (c.type === "currency") {
     return z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, `${c.header} must be a 3-letter code`);
+  }
+  if (c.type === "date") {
+    const day = z.string().trim().refine(isIsoDay, `${c.header} must be a date`);
+    return c.required ? day : z.union([z.literal(""), day]);
   }
   const text = z.string().trim().max(c.type === "code" ? 50 : 300);
   return c.required ? text.min(1, `${c.header} is required`) : text;
@@ -38,7 +45,20 @@ function linesSchema(content: FiyesLinesContent) {
 
 function rowsSchema(content: FiyesRowsContent) {
   const row = z.object(Object.fromEntries(enteredColumns(content).map((c) => [c.key, columnSchema(c)]))).strict();
-  return z.array(row).max(200, "A form takes up to 200 rows");
+  const rows = z.array(row).max(200, "A form takes up to 200 rows");
+  const carry = content.carry;
+  if (!carry) return rows;
+  // Each carried row takes last month's closing once, so its key is unique.
+  const label = carry.match.map((k) => content.columns.find((c) => c.key === k)?.header ?? k).join(" and ");
+  return rows.superRefine((list, ctx) => {
+    const seen = new Set<string>();
+    list.forEach((r, i) => {
+      const key = carryKey(content, r as FiyesRowValues);
+      if (!key) return;
+      if (seen.has(key)) ctx.addIssue({ code: "custom", path: [i, carry.match[0]], message: `${label} appears twice` });
+      seen.add(key);
+    });
+  });
 }
 
 const entriesSchema = (kind: FiyesKind) =>

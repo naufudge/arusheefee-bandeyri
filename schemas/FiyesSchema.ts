@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { toNumber } from "./PriceEvalSchema";
 import {
+  carryKey,
   enteredColumns,
   enteredLines,
+  isIsoDay,
   linesForms,
   rowsForms,
   type FiyesColumn,
@@ -49,8 +51,11 @@ export type FiyesLinesFormValues = Record<string, Record<string, Record<string, 
 export type FiyesRowsFormValues = Record<string, Record<string, string>[]>;
 
 function columnFormSchema(c: FiyesColumn) {
-  if (c.type === "money") return blankOrAmount("Enter an amount", false);
+  if (c.type === "money" || c.type === "mvr") return blankOrAmount("Enter an amount", false);
   if (c.type === "currency") return z.string().trim().regex(/^[A-Za-z]{3}$/, "Use a 3-letter code");
+  if (c.type === "date") {
+    return z.string().refine((s) => (s === "" ? !c.required : isIsoDay(s)), c.required ? "Pick the date" : "Pick a valid date");
+  }
   const text = z.string().trim().max(c.type === "code" ? 50 : 300);
   return c.required ? text.min(1, `Enter the ${c.header.replace("*", "").toLowerCase()}`) : text;
 }
@@ -64,7 +69,19 @@ const linesFormSchema = (content: FiyesLinesContent) => {
 const rowsFormSchema = (content: FiyesRowsContent) =>
   z
     .array(z.object(Object.fromEntries(enteredColumns(content).map((c) => [c.key, columnFormSchema(c)]))))
-    .max(200, "A form takes up to 200 rows");
+    .max(200, "A form takes up to 200 rows")
+    // A carried row (F12's account, F3H's loan) takes last month's closing once.
+    .superRefine((rows, ctx) => {
+      const carry = content.carry;
+      if (!carry) return;
+      const seen = new Set<string>();
+      rows.forEach((r, i) => {
+        const key = carryKey(content, r);
+        if (!key) return;
+        if (seen.has(key)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, carry.match[0]], message: "Already entered above" });
+        seen.add(key);
+      });
+    });
 
 const KINDS: FiyesKind[] = ["MONTHLY", "YEARLY"];
 const LINES_SCHEMAS = new Map(KINDS.flatMap((k) => linesForms(k).map((f) => [f.code, linesFormSchema(f.content)] as const)));

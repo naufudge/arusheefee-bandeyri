@@ -16,14 +16,18 @@ import { monthPettyCash } from "../lib/petty-cash-balance";
 import { buildFiyesWorkbook, returnData } from "../lib/fiyes-workbook";
 import { sheetLayout } from "../lib/xlsx-layout";
 import {
+  applyCarry,
+  carryFrom,
   fiyesFileName,
   fiyesForm,
   parsePeriod,
   periodHasStarted,
   periodKey,
   periodLabel,
+  previousMonth,
   readEntries,
   returnTitle,
+  type FiyesCarry,
   type FiyesKind,
   type FiyesPeriod,
 } from "@/lib/fiyes";
@@ -92,8 +96,24 @@ const payableRows = (payables: FiyesPayableInput[]) =>
 
 const pettyCash = (n: number | null) => (n === null ? null : round2(n));
 
-// Stored in canonical form: every line and column of the set's forms, trimmed and rounded.
-const storedEntries = (kind: FiyesKind, entries: unknown) => readEntries(kind, entries) as Prisma.InputJsonObject;
+// Stored in canonical form: every line and column of the set's forms, trimmed
+// and rounded, with last month's closings as the carried openings.
+const storedEntries = (kind: FiyesKind, entries: unknown, carry: FiyesCarry | null = null) =>
+  applyCarry(readEntries(kind, entries), carry) as unknown as Prisma.InputJsonObject;
+
+/** Last month's closings, when its return exists (monthly returns only). */
+async function loadCarry(db: Db, year: number, month: number): Promise<FiyesCarry | null> {
+  const prev = previousMonth(year, month);
+  const ret = await db.fiyesReturn.findUnique({
+    where: { period: periodKey({ kind: "MONTHLY", ...prev }) },
+    select: { period: true, pettyCashClosing: true, entries: true },
+  });
+  return ret ? carryFrom({ ...ret, entries: readEntries("MONTHLY", ret.entries) }) : null;
+}
+
+/** Petty cash opening: last month's closing when there is one, else as entered. */
+const pettyCashOpening = (carry: FiyesCarry | null, entered: number | null) =>
+  carry?.pettyCash ?? pettyCash(entered);
 
 function isUniqueViolation(e: unknown) {
   return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
@@ -159,6 +179,14 @@ export const fiyesRouter = router({
     .input(fiyesMonthSchema)
     .query(({ ctx, input }) => monthPettyCash(ctx.prisma, input.year, input.month)),
 
+  // Last month's closings, which become this month's (locked) openings.
+  carryForward: permissionProcedure("fiyes:read")
+    .input(fiyesMonthSchema)
+    .query(async ({ ctx, input }) => {
+      const carry = await loadCarry(ctx.prisma, input.year, input.month);
+      return carry && { ...carry, label: periodLabel(parsePeriod(carry.period)!) };
+    }),
+
   // Who approved the latest return, to suggest for the next one.
   lastApprover: permissionProcedure("fiyes:create").query(async ({ ctx }) => {
     const last = await ctx.prisma.fiyesReturn.findFirst({
@@ -187,6 +215,7 @@ export const fiyesRouter = router({
         throw new TRPCError({ code: "CONFLICT", message: `A return for ${periodLabel(p)} already exists.` });
       }
       await assertStaff(ctx.prisma, [input.enteredById, input.approvedById]);
+      const carry = input.kind === "MONTHLY" ? await loadCarry(ctx.prisma, input.year, input.month) : null;
 
       try {
         return await ctx.prisma.fiyesReturn.create({
@@ -198,9 +227,12 @@ export const fiyesRouter = router({
             documentDate: dayOnly(input.documentDate),
             enteredById: input.enteredById,
             approvedById: input.approvedById,
-            entries: storedEntries(p.kind, input.entries),
+            entries: storedEntries(p.kind, input.entries, carry),
             ...(input.kind === "MONTHLY"
-              ? { pettyCashOpening: pettyCash(input.pettyCashOpening), pettyCashClosing: pettyCash(input.pettyCashClosing) }
+              ? {
+                  pettyCashOpening: pettyCashOpening(carry, input.pettyCashOpening),
+                  pettyCashClosing: pettyCash(input.pettyCashClosing),
+                }
               : { payables: { create: payableRows(input.payables) } }),
           },
           select: { period: true },
@@ -236,6 +268,7 @@ export const fiyesRouter = router({
         }
       }
       await assertStaff(ctx.prisma, [input.enteredById, input.approvedById]);
+      const carry = ret.kind === "MONTHLY" && ret.month !== null ? await loadCarry(ctx.prisma, ret.year, ret.month) : null;
 
       // One nested write, so the payables are replaced atomically.
       return ctx.prisma.fiyesReturn.update({
@@ -244,9 +277,12 @@ export const fiyesRouter = router({
           documentDate: dayOnly(input.documentDate),
           enteredById: input.enteredById,
           approvedById: input.approvedById,
-          entries: storedEntries(ret.kind, input.entries),
+          entries: storedEntries(ret.kind, input.entries, carry),
           ...(input.kind === "MONTHLY"
-            ? { pettyCashOpening: pettyCash(input.pettyCashOpening), pettyCashClosing: pettyCash(input.pettyCashClosing) }
+            ? {
+                pettyCashOpening: pettyCashOpening(carry, input.pettyCashOpening),
+                pettyCashClosing: pettyCash(input.pettyCashClosing),
+              }
             : { payables: { deleteMany: {}, create: payableRows(input.payables) } }),
         },
         select: { period: true },
@@ -274,11 +310,20 @@ export const fiyesRouter = router({
     if (ret.enteredById !== userId) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Only the person entering this return can send it." });
     }
-    if (ret.kind === "MONTHLY" && (ret.pettyCashOpening === null || ret.pettyCashClosing === null)) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "Enter both F01 petty cash amounts before sending." });
+    // Last month may have changed since the last save: carry its closings
+    // again, so the return goes out (and freezes) with them.
+    let carried: Prisma.FiyesReturnUncheckedUpdateInput = {};
+    if (ret.kind === "MONTHLY" && ret.month !== null) {
+      const carry = await loadCarry(ctx.prisma, ret.year, ret.month);
+      const opening = pettyCashOpening(carry, ret.pettyCashOpening);
+      if (opening === null || ret.pettyCashClosing === null) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Enter both F01 petty cash amounts before sending." });
+      }
+      carried = { entries: storedEntries("MONTHLY", ret.entries, carry), pettyCashOpening: opening };
     }
     await assertActorHasSignature(ctx.prisma, userId);
     return transition(ctx.prisma, ret.id, userId, "FIYES_SENT", {
+      ...carried,
       status: "PENDING_APPROVAL",
       sentAt: new Date(),
       approvedAt: null,
