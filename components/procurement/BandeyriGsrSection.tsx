@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Landmark } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
+import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
 import { BANDEYRI_GSR_FILE_TYPE } from "@/lib/procurement";
 import { StageActivity } from "./StageActivity";
@@ -16,7 +17,8 @@ const KINDS = new Set(["BANDEYRI_GSR_APPROVED", "BANDEYRI_GSR_REMOVED"]);
 /**
  * The Bandeyri GSR approval stage: the approval document from the Finance
  * Ministry's Bandeyri system (not this app). Uploading it completes the
- * stage; removing the last file reopens it.
+ * stage, and makes an asset purchase's draft asset creation forms if its price
+ * evaluation is approved; removing the last file reopens it.
  */
 export function BandeyriGsrSection({
   p,
@@ -29,7 +31,16 @@ export function BandeyriGsrSection({
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: p.id }) });
+  const { toast } = useToast();
+  const onFilesChange = (added?: { assetForms: number }) => {
+    queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: p.id }) });
+    if (!added?.assetForms) return;
+    toast({
+      title: "Bandeyri GSR approval attached",
+      description: `${added.assetForms} draft asset creation ${added.assetForms === 1 ? "form was" : "forms were"} made from the price evaluation's items.`,
+    });
+    queryClient.invalidateQueries({ queryKey: trpc.assetCreation.pathKey() });
+  };
 
   const approved = Boolean(p.bandeyriGsrApprovedAt);
   const events = p.events.filter((e) => KINDS.has(e.kind));
@@ -72,7 +83,7 @@ export function BandeyriGsrSection({
           descriptionPlaceholder="Description (optional)"
           canAdd={canManage}
           canDelete={canManage}
-          onChange={refresh}
+          onChange={onFilesChange}
         />
       </div>
 

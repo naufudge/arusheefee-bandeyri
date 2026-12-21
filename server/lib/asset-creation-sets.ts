@@ -13,11 +13,12 @@ export type SetsFromEvaluation =
   | { skipped: string };
 
 /**
- * An asset purchase's draft asset creation sets, made from its approved price
- * evaluation: one set per item quoted by the chosen vendor, with one form per
- * piece, each valued at its share of the line (discount off, GST on). Only
- * when the procurement has no sets yet, so it never duplicates what someone
- * made by hand. The asset class, location and signatories are left for the
+ * An asset purchase's draft asset creation sets, made from its price
+ * evaluation once that is approved and the Bandeyri GSR approval is uploaded:
+ * one set per item quoted by the chosen vendor, with one form per piece, each
+ * valued at its share of the line (discount off, GST on). Only when the
+ * procurement has no sets yet, so it never duplicates what someone made by
+ * hand. The asset class, location and signatories are left for the
  * user to fill in (together on the procurement's forms page, or one by one).
  */
 export async function createSetsFromEvaluation(db: Db, procurementId: string): Promise<SetsFromEvaluation> {
@@ -26,6 +27,7 @@ export async function createSetsFromEvaluation(db: Db, procurementId: string): P
     select: {
       title: true,
       isAsset: true,
+      bandeyriGsrApprovedAt: true,
       _count: { select: { assetCreations: true } },
       priceEvaluation: {
         select: {
@@ -45,6 +47,7 @@ export async function createSetsFromEvaluation(db: Db, procurementId: string): P
   const pe = p.priceEvaluation;
   if (!pe) return { skipped: `"${p.title}" has no price evaluation.` };
   if (pe.status !== "APPROVED") return { skipped: `Price evaluation ${pe.evalNum} isn't approved yet.` };
+  if (!p.bandeyriGsrApprovedAt) return { skipped: `"${p.title}" has no Bandeyri GSR approval uploaded yet.` };
   if (pe.selectedVendor == null) return { skipped: `Price evaluation ${pe.evalNum} has no chosen vendor.` };
   if (p._count.assetCreations > 0) return { skipped: `"${p.title}" already has asset creation forms.` };
 
@@ -131,4 +134,20 @@ export async function createSetsFromEvaluation(db: Db, procurementId: string): P
   return made
     ? { created: sets.length, forms: total }
     : { skipped: `"${p.title}" already has asset creation forms.` };
+}
+
+/**
+ * Makes the sets if the procurement is ready for them, and returns how many
+ * forms that came to. Called after the price evaluation's approval and after
+ * the Bandeyri GSR upload, whichever comes last. Never throws: those stand if
+ * this fails, and the procurement page can make the forms later.
+ */
+export async function makeSetsIfReady(db: Db, procurementId: string): Promise<number> {
+  try {
+    const made = await createSetsFromEvaluation(db, procurementId);
+    return "forms" in made ? made.forms : 0;
+  } catch (e) {
+    console.error("Draft asset creation forms not made:", e instanceof Error ? e.message : e);
+    return 0;
+  }
 }

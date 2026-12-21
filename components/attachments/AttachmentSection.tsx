@@ -45,8 +45,11 @@ interface AttachmentSectionProps {
   /** File picker filter, e.g. "application/pdf,image/png,image/jpeg". */
   accept?: string;
   descriptionPlaceholder?: string;
-  /** Called after a file is added or removed (e.g. to refresh counts). */
-  onChange?: () => void;
+  /**
+   * Called after a file is added or removed (e.g. to refresh counts). An
+   * upload passes how many draft asset creation forms it led to.
+   */
+  onChange?: (added?: { assetForms: number }) => void;
   /** If false, the upload widget is hidden (e.g. no read permission). */
   canAdd?: boolean;
   /**
@@ -172,10 +175,11 @@ export function AttachmentSection({
         });
         return;
       }
+      const added = (await res.json()) as { assetForms: number };
       setDescription("");
       toast({ title: "Attached", description: desc });
       await load();
-      onChange?.();
+      onChange?.(added);
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";

@@ -93,7 +93,8 @@ const ProcurementAssetFormsPage = ({ params }: { params: Promise<{ id: string }>
           <div className="rounded-md border bg-card p-10 text-center">
             <h2 className="text-base font-semibold">No asset creation forms on this procurement yet</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              They&apos;re made from the price evaluation&apos;s items once it&apos;s approved.
+              They&apos;re made from the price evaluation&apos;s items once it&apos;s approved and the
+              Bandeyri GSR approval is uploaded.
             </p>
             <Link href={`/procurement/${id}`} className="mt-5 inline-flex h-9 items-center rounded-md border bg-background px-4 text-sm font-medium transition hover:bg-muted">
               Open the procurement

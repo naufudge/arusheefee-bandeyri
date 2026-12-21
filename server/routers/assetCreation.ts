@@ -354,7 +354,8 @@ export const assetCreationRouter = router({
     }),
 
   // Makes the draft sets from the approved price evaluation, for when that
-  // didn't happen at approval (e.g. marked an asset purchase afterwards).
+  // didn't happen by itself (e.g. marked an asset purchase afterwards). The
+  // Bandeyri GSR approval is needed here too.
   fromEvaluation: permissionProcedure("assetcreation:create")
     .input(procurementSetsSchema)
     .mutation(async ({ ctx, input }) => {

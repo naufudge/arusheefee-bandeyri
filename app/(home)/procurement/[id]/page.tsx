@@ -106,7 +106,7 @@ const STAGE_UI: Record<
     createHref: (id) => `/asset-creation/create?procurementId=${id}`,
     createPerm: PERMISSIONS.ASSETCREATION_CREATE,
     createLabel: "Create asset creation form",
-    note: "Drafts are made from the price evaluation's items once it's approved",
+    note: "Drafts are made from the price evaluation's items once it's approved and the Bandeyri GSR approval is uploaded",
   },
   cea: {
     icon: Landmark,
@@ -536,7 +536,7 @@ function stageRows(p: ProcurementSummary, key: ProcurementDocType): Row[] {
 }
 
 // Asset creation forms worked on together: made from the approved price
-// evaluation when they weren't at approval, then edited and signed as one.
+// evaluation when that didn't happen by itself, then edited and signed as one.
 function AssetSetsActions({
   p,
   setCount,
@@ -564,10 +564,10 @@ function AssetSetsActions({
     }),
   );
 
-  const evaluationApproved = p.priceEvaluation?.status === "APPROVED";
+  const ready = p.priceEvaluation?.status === "APPROVED" && Boolean(p.bandeyriGsrApprovedAt);
   return (
     <>
-      {setCount === 0 && evaluationApproved && canMake && (
+      {setCount === 0 && ready && canMake && (
         <button
           type="button"
           disabled={makeMutation.isPending}

@@ -16,6 +16,8 @@ import {
   stageFileAdded,
 } from "@/server/lib/attachment-policy";
 import { docsSourceFromParams, sourceAllowsAttachment } from "@/server/lib/procurement";
+import { makeSetsIfReady } from "@/server/lib/asset-creation-sets";
+import { BANDEYRI_GSR_FILE_TYPE } from "@/lib/procurement";
 
 // Which reference types this route serves, and who may use them, is in
 // server/lib/attachment-policy.ts. Anything else (signatures, …) has its
@@ -116,7 +118,12 @@ export async function POST(request: NextRequest) {
         })
       : await prisma.attachment.create({ data });
 
-    return NextResponse.json({ attachment }, { status: 201 });
+    // After the upload, not part of it: an asset purchase's draft forms may
+    // have been waiting for this approval.
+    const assetForms =
+      referenceType === BANDEYRI_GSR_FILE_TYPE ? await makeSetsIfReady(prisma, referenceId) : 0;
+
+    return NextResponse.json({ attachment, assetForms }, { status: 201 });
   } catch (err) {
     if (err instanceof StageFileRefusal) {
       // The record changed after the first check; drop the uploaded file.

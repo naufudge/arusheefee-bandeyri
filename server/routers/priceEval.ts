@@ -20,7 +20,7 @@ import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getGstRate } from "../lib/settings";
 import { assertFormPdfAccess, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
-import { createSetsFromEvaluation } from "../lib/asset-creation-sets";
+import { makeSetsIfReady } from "../lib/asset-creation-sets";
 import {
   SINGLE_QUOTE_LIMIT,
   STAGE_ROLE,
@@ -371,7 +371,8 @@ export const priceEvalRouter = router({
     }),
 
   // Approver (approval to spend). Final step → APPROVED. An asset purchase
-  // then gets a draft asset creation set per item.
+  // then gets a draft asset creation set per item, if its Bandeyri GSR
+  // approval is already uploaded (else that upload makes them).
   approve: protectedProcedure
     .input(priceEvalByNumSchema)
     .mutation(async ({ ctx, input }) => {
@@ -381,17 +382,8 @@ export const priceEvalRouter = router({
         approvedAt: new Date(),
       });
 
-      // After the approval, not part of it: the approval stands if this
-      // fails, and the procurement page can make the forms later.
-      let assetForms = 0;
-      if (pe.procurementId) {
-        try {
-          const made = await createSetsFromEvaluation(ctx.prisma, pe.procurementId);
-          if ("forms" in made) assetForms = made.forms;
-        } catch (e) {
-          console.error("Draft asset creation forms not made:", e instanceof Error ? e.message : e);
-        }
-      }
+      // After the approval, not part of it.
+      const assetForms = pe.procurementId ? await makeSetsIfReady(ctx.prisma, pe.procurementId) : 0;
       return { ...result, assetForms };
     }),
 
