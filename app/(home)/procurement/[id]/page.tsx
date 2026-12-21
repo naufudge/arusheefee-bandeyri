@@ -106,7 +106,7 @@ const STAGE_UI: Record<
     createHref: (id) => `/asset-creation/create?procurementId=${id}`,
     createPerm: PERMISSIONS.ASSETCREATION_CREATE,
     createLabel: "Create asset creation form",
-    note: "Drafts are made from the price evaluation's items once it's approved and the Bandeyri GSR approval is uploaded",
+    note: "Created automatically once price evaluation is approved & the Bandeyri approval is uploaded",
   },
   cea: {
     icon: Landmark,
