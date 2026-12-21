@@ -119,10 +119,14 @@ export function QuoteMatrix({
     chosen !== null && lowest !== null && chosen !== lowest
       ? comparison.vendors[chosen].total - comparison.vendors[lowest].total
       : 0;
-  // Fewer than three quotes are only enough under the single-quote limit.
+  // Fewer than three quotes are fine; from the limit up, all three vendors
+  // must still be named (a named vendor without prices didn't quote).
   const quoting = comparison.vendors.filter((t) => t.quotedAny).length;
   const chosenTotal =
     chosen !== null && comparison.vendors[chosen]?.quotedAll ? comparison.vendors[chosen].total : null;
+  const needsNames =
+    chosenTotal !== null && !singleQuoteAllowed(chosenTotal) && (vendors ?? []).some((v) => !v.name.trim());
+  const noQuote = (v: number) => Boolean(vendors?.[v]?.name?.trim()) && !comparison.vendors[v].quotedAny;
 
   return (
     <div className="rounded-md border bg-card">
@@ -404,7 +408,13 @@ export function QuoteMatrix({
                     lowest === v && "text-emerald-700 dark:text-emerald-400",
                   )}
                 >
-                  {comparison.vendors[v].quotedAny ? money(comparison.vendors[v].total) : "—"}
+                  {comparison.vendors[v].quotedAny ? (
+                    money(comparison.vendors[v].total)
+                  ) : noQuote(v) ? (
+                    <span className="font-sans text-xs font-normal text-muted-foreground">No quote</span>
+                  ) : (
+                    "—"
+                  )}
                 </span>
               )}
             </FooterRow>
@@ -489,13 +499,15 @@ export function QuoteMatrix({
         <div
           className={cn(
             "flex items-center gap-2 border-t px-4 py-2 text-xs",
-            singleQuoteAllowed(chosenTotal) ? "text-muted-foreground" : "text-amber-800 dark:text-amber-300",
+            needsNames ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground",
           )}
         >
           <Info className="size-3.5 shrink-0" />
-          {singleQuoteAllowed(chosenTotal)
-            ? `Under MVR ${SINGLE_QUOTE_LIMIT.toLocaleString("en-US")}, one quotation is enough — the other vendors can stay blank.`
-            : `From MVR ${SINGLE_QUOTE_LIMIT.toLocaleString("en-US")}, all three vendors must quote before this can be sent.`}
+          {needsNames
+            ? `From MVR ${SINGLE_QUOTE_LIMIT.toLocaleString("en-US")}, name all three vendors before sending. Leave a vendor's prices blank if they didn't quote.`
+            : singleQuoteAllowed(chosenTotal)
+              ? `Under MVR ${SINGLE_QUOTE_LIMIT.toLocaleString("en-US")}, one quotation is enough. Leave the other prices blank; no need to enter 0.`
+              : "Vendors left without prices are recorded as not quoting. No need to enter 0."}
         </div>
       )}
     </div>

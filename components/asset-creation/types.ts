@@ -9,3 +9,5 @@ export type AssetCreationDetail = Outputs["getByNum"];
 export type AssetCreationListRow = Outputs["list"][number];
 /** The set plus signatures, for the PDF. */
 export type AssetCreationPdfPayload = Outputs["pdfPayload"];
+/** One of a procurement's sets, for the page that edits and signs them together. */
+export type ProcurementSet = Outputs["procurementSets"]["sets"][number];

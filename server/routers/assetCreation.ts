@@ -14,7 +14,12 @@ import {
   nextFormNumsSchema,
   sapUpdateSchema,
   rejectAssetCreationSchema,
+  procurementSetsSchema,
+  bulkUpdateAssetCreationSchema,
+  bulkSignSchema,
+  bulkSapUpdateSchema,
 } from "../schemas/assetCreation.schema";
+import { createSetsFromEvaluation } from "../lib/asset-creation-sets";
 import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getAssetCoding } from "../lib/settings";
@@ -24,6 +29,7 @@ import {
   STAGE_ROLE,
   isPendingStatus,
   nextFormNums,
+  sendProblem,
   type AcRole,
 } from "@/lib/asset-creation";
 import { assetClassByCode, lvaProblem } from "@/lib/asset-classes";
@@ -309,73 +315,193 @@ export const assetCreationRouter = router({
       });
 
       const sapNums = new Map(input.sapAssetNums.map((s) => [s.formId, s.sapAssetNum]));
-      const missing = forms.find((f) => !sapNums.get(f.id));
-      if (missing) {
+      const problem = sapUpdateProblem(ac, forms, sapNums, input.assetClass);
+      if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
+
+      const register = await ctx.prisma.$transaction(
+        (tx) => completeSapUpdate(tx, ac, forms, sapNums, input.assetClass, ctx.session.user.id),
+        TX_OPTIONS,
+      );
+      return { status: "COMPLETED" as const, registered: register.entries, register: register.state };
+    }),
+
+  // ----- A procurement's sets, worked on together -----
+
+  // Every set on a procurement, for the page that edits and signs them together.
+  procurementSets: permissionProcedure("assetcreation:read")
+    .input(procurementSetsSchema)
+    .query(async ({ ctx, input }) => {
+      const procurement = await ctx.prisma.procurement.findUnique({
+        where: { id: input.procurementId },
+        select: {
+          id: true,
+          title: true,
+          isAsset: true,
+          poReceivedAt: true,
+          priceEvaluation: { select: { evalNum: true, status: true } },
+        },
+      });
+      if (!procurement) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "That procurement no longer exists." });
+      }
+      const sets = await ctx.prisma.assetCreation.findMany({
+        where: { procurementId: input.procurementId },
+        include: baseInclude,
+      });
+      // In form-number order, which is the evaluation's item order.
+      sets.sort((a, b) => (a.forms[0]?.formNum ?? "").localeCompare(b.forms[0]?.formNum ?? "", undefined, { numeric: true }));
+      return { procurement, sets };
+    }),
+
+  // Makes the draft sets from the approved price evaluation, for when that
+  // didn't happen at approval (e.g. marked an asset purchase afterwards).
+  fromEvaluation: permissionProcedure("assetcreation:create")
+    .input(procurementSetsSchema)
+    .mutation(async ({ ctx, input }) => {
+      await assertProcurementSlot(ctx.prisma, input.procurementId, "assetCreation", ctx.session.permissions);
+      const made = await createSetsFromEvaluation(ctx.prisma, input.procurementId);
+      if ("skipped" in made) throw new TRPCError({ code: "BAD_REQUEST", message: made.skipped });
+      return made;
+    }),
+
+  // Shared fields onto every chosen set, and each item's own description and
+  // value. Drafts only, unless the editor holds the edit_locked override.
+  bulkUpdate: permissionProcedure("assetcreation:update")
+    .input(bulkUpdateAssetCreationSchema)
+    .mutation(async ({ ctx, input }) => {
+      const ids = [...new Set(input.ids)];
+      const sets = await ctx.prisma.assetCreation.findMany({
+        where: { id: { in: ids }, procurementId: input.procurementId },
+        select: { id: true, status: true, forms: { select: { formNum: true }, orderBy: { position: "asc" }, take: 1 } },
+      });
+      if (sets.length !== ids.length) throw staleSelection();
+
+      const editLocked = ctx.session.permissions?.includes("assetcreation:edit_locked") ?? false;
+      const sent = sets.filter((s) => s.status !== "DRAFT");
+      if (sent.length > 0 && !editLocked) {
         throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Enter the SAP asset number for form ${missing.formNum}.`,
+          code: "FORBIDDEN",
+          message: `${setLabels(sent)} ${sent.length === 1 ? "has" : "have"} been sent: call ${sent.length === 1 ? "it" : "them"} back to draft before editing.`,
         });
       }
 
-      // The confirmed class may differ from the requested one.
-      const lva = lvaProblem(input.assetClass, ac.originalValue);
-      if (lva) throw new TRPCError({ code: "BAD_REQUEST", message: lva });
+      const rows = new Map(input.rows.map((r) => [r.id, r]));
+      if ([...rows.keys()].some((id) => !ids.includes(id))) throw staleSelection();
 
-      // Checked now so the entries can be numbered whenever they're added.
-      const isCreate = ac.requestType === "CREATE";
-      if (isCreate && !registerPrefix(ac)) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: REGISTER_CATEGORY_INCOMPLETE });
+      // Only the fields given; blank text clears.
+      const shared = Object.fromEntries(
+        Object.entries(input.shared)
+          .filter(([, v]) => v !== undefined)
+          .map(([k, v]) => [k, v === "" ? null : v]),
+      ) as Prisma.AssetCreationUncheckedUpdateInput;
+      if (input.shared.requestedAssetClass) {
+        shared.glAccountId = await glAccountForClass(ctx.prisma, input.shared.requestedAssetClass);
       }
 
-      const actorId = ctx.session.user.id;
-      const nums = forms.map((f) => sapNums.get(f.id)!);
-
-      const register = await ctx.prisma.$transaction(async (tx) => {
-        // Guarded, so a double submit can't register twice.
-        const signed = await tx.assetCreation.updateMany({
-          where: { id: ac.id, status: "PENDING_SAP_UPDATE" },
-          data: { status: "COMPLETED", sapUpdatedAt: new Date(), assetClass: input.assetClass },
-        });
-        if (signed.count === 0) {
-          throw new TRPCError({ code: "CONFLICT", message: "This set has already been signed. Reload to see it." });
+      await ctx.prisma.$transaction(async (tx) => {
+        for (const id of ids) {
+          const row = rows.get(id);
+          // Guarded, so a set sent meanwhile isn't changed under its signers.
+          const { count } = await tx.assetCreation.updateMany({
+            where: { id, ...(editLocked ? {} : { status: "DRAFT" }) },
+            data: {
+              ...shared,
+              ...(row && {
+                description1: row.description1,
+                description2: row.description2 || null,
+                originalValue: row.originalValue,
+              }),
+            },
+          });
+          if (count === 0) throw staleSelection();
         }
-        for (const f of forms) {
-          await tx.assetCreationForm.update({
-            where: { id: f.id },
-            data: { sapAssetNum: sapNums.get(f.id) },
+      }, TX_OPTIONS);
+      return { updated: ids.length };
+    }),
+
+  // The requester sends all their chosen drafts at once; each is checked as
+  // a single send would be. All or none.
+  sendMany: protectedProcedure
+    .input(bulkSignSchema)
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+      const sets = await setsAwaiting(ctx, input.procurementId, input.ids, "DRAFT", "requestedBy");
+      const problems = sets.flatMap((s) => {
+        const p = sendProblem(s);
+        return p ? [`${s.forms[0]?.formNum}: ${p}`] : [];
+      });
+      if (problems.length > 0) throw fixFirst("sending", problems);
+      await assertActorHasSignature(ctx.prisma, userId);
+
+      const now = new Date();
+      await ctx.prisma.$transaction(async (tx) => {
+        for (const s of sets) {
+          await signStep(tx, s.id, "DRAFT", userId, "AC_SENT", {
+            status: "PENDING_AUTHORIZATION",
+            sentAt: now,
+            rejectedAt: null,
+            rejectedById: null,
+            rejectionComment: null,
           });
         }
-
-        // Register entries only once the procurement's PO is received. The
-        // row lock orders this against a receipt happening at the same time.
-        let state: "added" | "awaiting_po" | "manual" | null = null;
-        let entries = 0;
-        if (isCreate && !ac.procurementId) state = "manual";
-        if (isCreate && ac.procurementId) {
-          if (await lockPoReceived(tx, ac.procurementId)) {
-            entries = await addRegisterEntries(
-              tx,
-              ac,
-              forms.map((f) => ({ id: f.id, sapAssetNum: sapNums.get(f.id)! })),
-              input.assetClass,
-            );
-            state = "added";
-          } else {
-            state = "awaiting_po";
-          }
-        }
-
-        const comment =
-          `SAP asset no. ${nums.length === 1 ? nums[0] : `${nums[0]} … ${nums[nums.length - 1]}`}` +
-          (state === "added" ? ` · ${entries} register ${entries === 1 ? "entry" : "entries"} added` : "") +
-          (state === "awaiting_po" ? " · register entries are added when the PO is received" : "");
-        await tx.approvalEvent.create({
-          data: { kind: "AC_SAP_UPDATED", assetCreationId: ac.id, actorId, comment },
-        });
-        return { state, entries };
       }, TX_OPTIONS);
+      return { count: sets.length };
+    }),
 
-      return { status: "COMPLETED" as const, registered: register.entries, register: register.state };
+  // The authoriser signs all their chosen sets at once.
+  authorizeMany: protectedProcedure
+    .input(bulkSignSchema)
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+      const sets = await setsAwaiting(ctx, input.procurementId, input.ids, "PENDING_AUTHORIZATION", "authorizedBy");
+      await assertActorHasSignature(ctx.prisma, userId);
+
+      const now = new Date();
+      await ctx.prisma.$transaction(async (tx) => {
+        for (const s of sets) {
+          await signStep(tx, s.id, "PENDING_AUTHORIZATION", userId, "AC_AUTHORIZED", {
+            status: "PENDING_SAP_UPDATE",
+            authorizedAt: now,
+          });
+        }
+      }, TX_OPTIONS);
+      return { count: sets.length };
+    }),
+
+  // The SAP updater completes all their chosen sets at once, each with its
+  // own SAP numbers and confirmed class. All or none.
+  sapUpdateMany: protectedProcedure
+    .input(bulkSapUpdateSchema)
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+      const byId = new Map(input.sets.map((s) => [s.id, s]));
+      const sets = await setsAwaiting(ctx, input.procurementId, [...byId.keys()], "PENDING_SAP_UPDATE", "sapUpdatedBy");
+
+      const plans = sets.map((s) => {
+        const given = byId.get(s.id)!;
+        const sapNums = new Map(given.sapAssetNums.map((n) => [n.formId, n.sapAssetNum]));
+        return { set: s, sapNums, assetClass: given.assetClass };
+      });
+      const problems = plans.flatMap(({ set, sapNums, assetClass }) => {
+        const p = sapUpdateProblem(set, set.forms, sapNums, assetClass);
+        return p ? [`${set.forms[0]?.formNum}: ${p}`] : [];
+      });
+      if (problems.length > 0) throw fixFirst("completing the SAP update", problems);
+      await assertActorHasSignature(ctx.prisma, userId);
+
+      const results = await ctx.prisma.$transaction(async (tx) => {
+        const out = [];
+        for (const { set, sapNums, assetClass } of plans) {
+          out.push(await completeSapUpdate(tx, set, set.forms, sapNums, assetClass, userId));
+        }
+        return out;
+      }, BULK_TX_OPTIONS);
+
+      return {
+        count: sets.length,
+        registered: results.reduce((n, r) => n + r.entries, 0),
+        awaitingPo: results.filter((r) => r.state === "awaiting_po").length,
+      };
     }),
 
   // The current stage's assignee sends it back to DRAFT with a comment.
@@ -531,26 +657,140 @@ async function transition(
   return { status: data.status };
 }
 
-// Why a set can't be sent yet, or null when it's ready.
-function sendProblem(ac: AssetCreationRow): string | null {
-  if (!ac.authorizedById) return "Choose who authorises this before sending.";
-  if (!ac.sapUpdatedById) return "Choose who updates the SAP asset master before sending.";
+// ----- SAP update (one set, or many in one go) -----
 
-  const assetClass = assetClassByCode(ac.requestedAssetClass);
-  if (
-    ac.usefulLifeYears != null &&
-    assetClass &&
-    ac.usefulLifeYears !== assetClass.defaultLife &&
-    !ac.usefulLifeReason?.trim()
-  ) {
-    return `Give the reason for changing the useful life from ${assetClass.defaultLife} years before sending.`;
-  }
+type FormRow = { id: string; formNum: string };
 
-  const lva = lvaProblem(ac.requestedAssetClass, ac.originalValue);
+// Why a set's SAP update can't be completed yet, or null.
+function sapUpdateProblem(
+  ac: AssetCreationRow,
+  forms: FormRow[],
+  sapNums: Map<string, string>,
+  assetClass: string,
+): string | null {
+  const missing = forms.find((f) => !sapNums.get(f.id)?.trim());
+  if (missing) return `Enter the SAP asset number for form ${missing.formNum}.`;
+  // The confirmed class may differ from the requested one.
+  const lva = lvaProblem(assetClass, ac.originalValue);
   if (lva) return lva;
-
-  if (ac.requestType === "CREATE" && !registerPrefix(ac)) {
-    return "Choose where the asset goes in the asset register (category, subcategory and type) before sending.";
-  }
+  // Checked now so the entries can be numbered whenever they're added.
+  if (ac.requestType === "CREATE" && !registerPrefix(ac)) return REGISTER_CATEGORY_INCOMPLETE;
   return null;
+}
+
+// In the caller's transaction: records the SAP numbers and confirmed class,
+// completes the set, and adds its register entries if its procurement's PO is
+// already received.
+async function completeSapUpdate(
+  tx: Prisma.TransactionClient,
+  ac: AssetCreationRow,
+  forms: FormRow[],
+  sapNums: Map<string, string>,
+  assetClass: string,
+  actorId: string,
+) {
+  // Guarded, so a double submit can't register twice.
+  const signed = await tx.assetCreation.updateMany({
+    where: { id: ac.id, status: "PENDING_SAP_UPDATE" },
+    data: { status: "COMPLETED", sapUpdatedAt: new Date(), assetClass },
+  });
+  if (signed.count === 0) {
+    throw new TRPCError({ code: "CONFLICT", message: "This set has already been signed. Reload to see it." });
+  }
+  for (const f of forms) {
+    await tx.assetCreationForm.update({
+      where: { id: f.id },
+      data: { sapAssetNum: sapNums.get(f.id)!.trim() },
+    });
+  }
+
+  // Register entries only once the procurement's PO is received. The row
+  // lock orders this against a receipt happening at the same time.
+  const isCreate = ac.requestType === "CREATE";
+  let state: "added" | "awaiting_po" | "manual" | null = null;
+  let entries = 0;
+  if (isCreate && !ac.procurementId) state = "manual";
+  if (isCreate && ac.procurementId) {
+    if (await lockPoReceived(tx, ac.procurementId)) {
+      entries = await addRegisterEntries(
+        tx,
+        ac,
+        forms.map((f) => ({ id: f.id, sapAssetNum: sapNums.get(f.id)!.trim() })),
+        assetClass,
+      );
+      state = "added";
+    } else {
+      state = "awaiting_po";
+    }
+  }
+
+  const nums = forms.map((f) => sapNums.get(f.id)!.trim());
+  const comment =
+    `SAP asset no. ${nums.length === 1 ? nums[0] : `${nums[0]} … ${nums[nums.length - 1]}`}` +
+    (state === "added" ? ` · ${entries} register ${entries === 1 ? "entry" : "entries"} added` : "") +
+    (state === "awaiting_po" ? " · register entries are added when the PO is received" : "");
+  await tx.approvalEvent.create({
+    data: { kind: "AC_SAP_UPDATED", assetCreationId: ac.id, actorId, comment },
+  });
+  return { state, entries };
+}
+
+// ----- Signing many sets at once -----
+
+// Many sets' register entries can take a while; still one transaction.
+const BULK_TX_OPTIONS = { timeout: 60000 } as const;
+
+const setLabels = (sets: { forms: { formNum: string }[] }[]) => {
+  const nums = sets.map((s) => s.forms[0]?.formNum ?? "?");
+  return nums.length <= 4 ? nums.join(", ") : `${nums.slice(0, 4).join(", ")} and ${nums.length - 4} more`;
+};
+
+const staleSelection = () =>
+  new TRPCError({ code: "CONFLICT", message: "Some of these forms have changed since the page loaded. Reload and try again." });
+
+// "Fix these before sending: 1506/2026/010: Choose the asset class… · …"
+function fixFirst(action: string, problems: string[]) {
+  const shown = problems.slice(0, 5).join(" · ");
+  const more = problems.length > 5 ? ` · and ${problems.length - 5} more` : "";
+  return new TRPCError({ code: "BAD_REQUEST", message: `Fix these before ${action}: ${shown}${more}` });
+}
+
+// The chosen sets of a procurement, each at `status` and awaiting the
+// caller's signature in `role`. Refused as a whole if any isn't.
+async function setsAwaiting(
+  ctx: { prisma: Db; session: { user: { id: string } } },
+  procurementId: string,
+  ids: string[],
+  status: AssetCreationStatus,
+  role: AcRole,
+) {
+  const unique = [...new Set(ids)];
+  const sets = await ctx.prisma.assetCreation.findMany({
+    where: { id: { in: unique }, procurementId },
+    include: { forms: { orderBy: { position: "asc" }, select: { id: true, formNum: true } } },
+  });
+  if (sets.length !== unique.length) throw staleSelection();
+  const notMine = sets.filter((s) => s.status !== status || s[roleField[role]] !== ctx.session.user.id);
+  if (notMine.length > 0) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `${setLabels(notMine)} ${notMine.length === 1 ? "isn't" : "aren't"} awaiting your signature. Reload and try again.`,
+    });
+  }
+  return sets;
+}
+
+// One set's workflow step inside a bulk transaction: guarded on the status
+// it was checked at, with its own timeline event.
+async function signStep(
+  tx: Prisma.TransactionClient,
+  id: string,
+  from: AssetCreationStatus,
+  actorId: string,
+  kind: ApprovalEventKind,
+  data: Prisma.AssetCreationUncheckedUpdateInput & { status: AssetCreationStatus },
+) {
+  const { count } = await tx.assetCreation.updateMany({ where: { id, status: from }, data });
+  if (count === 0) throw staleSelection();
+  await tx.approvalEvent.create({ data: { kind, assetCreationId: id, actorId } });
 }

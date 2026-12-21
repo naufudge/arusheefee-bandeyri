@@ -1,6 +1,9 @@
 // Asset creation (SAP Asset Master Data Creation Form) — shared by the form,
 // the server, the detail page and the PDF.
 
+import { buildPrefix } from "@/lib/assetNumber";
+import { assetClassByCode, lvaProblem } from "@/lib/asset-classes";
+
 /** The three signatories, in signing order. */
 export const AC_ROLES = [
   { key: "requestedBy", label: "Requested by" },
@@ -134,3 +137,77 @@ export const ASSET_CODING_FIELDS: {
     placeholder: "S067005001001001",
   },
 ];
+
+type RegisterFields = {
+  acquisitionDate: Date | string | null;
+  registerCategory: string | null;
+  registerSubcategory: string | null;
+  registerAssetType: string | null;
+};
+
+/**
+ * The asset-number prefix the set's register entries are numbered under, or
+ * null when its register category doesn't resolve to one. The year is the
+ * acquisition year, else this year.
+ */
+export function registerPrefix(ac: RegisterFields) {
+  const year = (ac.acquisitionDate ? new Date(ac.acquisitionDate) : new Date()).getUTCFullYear();
+  const built = buildPrefix({
+    year: String(year),
+    category: ac.registerCategory ?? "",
+    subcategory: ac.registerSubcategory ?? "",
+    assetType: ac.registerAssetType ?? "",
+  });
+  if (!built.prefix || !built.yy) return null;
+  return {
+    prefix: built.prefix,
+    item: {
+      yy: built.yy,
+      mainNum: built.path.mainNum!,
+      subNum: built.path.subNum!,
+      typeNum: built.path.typeNum,
+      variantNum: built.path.variantNum ?? null,
+      noType: built.leafSubcategory,
+    },
+  };
+}
+
+/**
+ * Why a set can't be sent yet, or null when it's ready. The server checks it
+ * on every send; the pages show it beforehand.
+ */
+export function sendProblem(
+  ac: RegisterFields & {
+    requestType: string;
+    requestedAssetClass: string;
+    location: string;
+    authorizedById: string | null;
+    sapUpdatedById: string | null;
+    usefulLifeYears: number | null;
+    usefulLifeReason: string | null;
+    originalValue: number | null;
+  },
+): string | null {
+  // Drafts made from a price evaluation start without these.
+  const assetClass = assetClassByCode(ac.requestedAssetClass);
+  if (!assetClass) return "Choose the asset class before sending.";
+  if (!ac.location.trim()) return "Enter where the asset will be used before sending.";
+  if (!ac.authorizedById) return "Choose who authorises this before sending.";
+  if (!ac.sapUpdatedById) return "Choose who updates the SAP asset master before sending.";
+
+  if (
+    ac.usefulLifeYears != null &&
+    ac.usefulLifeYears !== assetClass.defaultLife &&
+    !ac.usefulLifeReason?.trim()
+  ) {
+    return `Give the reason for changing the useful life from ${assetClass.defaultLife} years before sending.`;
+  }
+
+  const lva = lvaProblem(ac.requestedAssetClass, ac.originalValue);
+  if (lva) return lva;
+
+  if (ac.requestType === "CREATE" && !registerPrefix(ac)) {
+    return "Choose where the asset goes in the asset register (category, subcategory and type) before sending.";
+  }
+  return null;
+}

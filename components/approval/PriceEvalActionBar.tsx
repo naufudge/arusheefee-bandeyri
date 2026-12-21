@@ -133,9 +133,18 @@ export function PriceEvalActionBar({
   );
   const approveMutation = useMutation(
     trpc.priceEval.approve.mutationOptions({
-      onSuccess: () => {
-        toast({ title: "Approved — the purchase can go ahead" });
+      onSuccess: (result) => {
+        toast({
+          title: "Approved — the purchase can go ahead",
+          // An asset purchase's items become draft asset creation forms.
+          description:
+            result.assetForms > 0
+              ? `${result.assetForms} draft asset creation ${result.assetForms === 1 ? "form was" : "forms were"} made from its items.`
+              : undefined,
+        });
         invalidate();
+        queryClient.invalidateQueries({ queryKey: trpc.procurement.pathKey() });
+        queryClient.invalidateQueries({ queryKey: trpc.assetCreation.pathKey() });
       },
       onError: onSignError(() => approveMutation.mutate({ evalNum })),
     }),

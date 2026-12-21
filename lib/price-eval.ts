@@ -5,8 +5,8 @@
 export const VENDOR_COUNT = 3;
 
 /**
- * Below this (MVR, the chosen vendor's total with GST) one quotation is
- * enough; from it up, all three vendors must quote.
+ * Below this (MVR, the chosen vendor's total with GST) one vendor is enough;
+ * from it up, all three must be named (one that didn't quote has no prices).
  */
 export const SINGLE_QUOTE_LIMIT = 2000;
 

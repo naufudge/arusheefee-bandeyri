@@ -1,7 +1,6 @@
 import type { AssetCreation, Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { buildPrefix } from "@/lib/assetNumber";
-import { formNumRange, perPiecePrice } from "@/lib/asset-creation";
+import { formNumRange, perPiecePrice, registerPrefix } from "@/lib/asset-creation";
 import { nextAssetItem } from "./assetNumbers";
 
 // Asset register entries made from asset creation forms. A Create set's
@@ -23,32 +22,8 @@ type RegisterSource = Pick<
   | "procurementId"
 >;
 
-/**
- * The asset-number prefix the set's register entries are numbered under, or
- * null when its register category doesn't resolve to one. The year is the
- * acquisition year, else this year.
- */
-export function registerPrefix(ac: Pick<AssetCreation, "acquisitionDate" | "registerCategory" | "registerSubcategory" | "registerAssetType">) {
-  const year = (ac.acquisitionDate ?? new Date()).getUTCFullYear();
-  const built = buildPrefix({
-    year: String(year),
-    category: ac.registerCategory ?? "",
-    subcategory: ac.registerSubcategory ?? "",
-    assetType: ac.registerAssetType ?? "",
-  });
-  if (!built.prefix || !built.yy) return null;
-  return {
-    prefix: built.prefix,
-    item: {
-      yy: built.yy,
-      mainNum: built.path.mainNum!,
-      subNum: built.path.subNum!,
-      typeNum: built.path.typeNum,
-      variantNum: built.path.variantNum ?? null,
-      noType: built.leafSubcategory,
-    },
-  };
-}
+// Shared with the pages, which show the same readiness the server checks.
+export { registerPrefix };
 
 export const REGISTER_CATEGORY_INCOMPLETE =
   "The asset register category is incomplete, so the register entries can't be numbered. Ask the requester to fix it.";

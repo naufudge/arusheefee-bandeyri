@@ -286,10 +286,14 @@ export function PriceEvalForm({ evaluation, procurementId }: PriceEvalFormProps)
   const selected = useWatch({ control, name: "selectedVendor" });
   const vendorsNow = useWatch({ control, name: "vendors" });
   const reasonNow = useWatch({ control, name: "selectionReason" });
+  const itemsNow = useWatch({ control, name: "items" });
   const chosenName = selected != null ? vendorsNow[selected]?.name?.trim() : "";
   // "Lowest of N quotes" only makes sense with two or more; a single
-  // quotation (allowed under the limit) needs the user's own reason.
-  const quoteCount = vendorsNow.filter((v) => v.name.trim()).length;
+  // quotation needs the user's own reason. Named vendors without prices
+  // didn't quote, so they aren't counted.
+  const quoteCount = vendorsNow.filter(
+    (v, i) => v.name.trim() && itemsNow.some((it) => toNumber(it.rates[i]) !== null),
+  ).length;
   const suggestion = chosenName && quoteCount >= 2 ? suggestReason(quoteCount, chosenName) : null;
   // The last sentence filled in automatically, to tell it apart from edits.
   const autoReasonRef = useRef<string | null>(null);

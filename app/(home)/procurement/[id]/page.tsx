@@ -11,12 +11,14 @@ import {
   ClipboardList,
   FileStack,
   Landmark,
+  Layers,
   Link2,
   Package,
   Pencil,
   Plus,
   ReceiptText,
   Scale,
+  Sparkles,
   Trash2,
   Unlink,
 } from "lucide-react";
@@ -104,6 +106,7 @@ const STAGE_UI: Record<
     createHref: (id) => `/asset-creation/create?procurementId=${id}`,
     createPerm: PERMISSIONS.ASSETCREATION_CREATE,
     createLabel: "Create asset creation form",
+    note: "Drafts are made from the price evaluation's items once it's approved",
   },
   cea: {
     icon: Landmark,
@@ -333,6 +336,13 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
                       </span>
                     )}
                     {note && <span className="text-[11px] text-muted-foreground">{note}</span>}
+                    {stage.key === "assetCreation" && (
+                      <AssetSetsActions
+                        p={p}
+                        setCount={rows.length}
+                        canMake={canUpdate && Boolean(perms[PERMISSIONS.ASSETCREATION_CREATE])}
+                      />
+                    )}
                     {canUpdate && canAddMore && (
                       <div className="ml-auto flex items-center gap-2">
                         {perms[ui.createPerm] && (
@@ -523,6 +533,62 @@ function stageRows(p: ProcurementSummary, key: ProcurementDocType): Row[] {
         amount: a.price != null ? `MVR ${money(a.price)}` : undefined,
       }));
   }
+}
+
+// Asset creation forms worked on together: made from the approved price
+// evaluation when they weren't at approval, then edited and signed as one.
+function AssetSetsActions({
+  p,
+  setCount,
+  canMake,
+}: {
+  p: ProcurementSummary;
+  setCount: number;
+  canMake: boolean;
+}) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const canRead = useHasPermission(PERMISSIONS.ASSETCREATION_READ);
+  const makeMutation = useMutation(
+    trpc.assetCreation.fromEvaluation.mutationOptions({
+      onSuccess: (made) => {
+        toast({
+          title: `${made.forms} draft asset creation ${made.forms === 1 ? "form" : "forms"} made`,
+          description: "Fill in the shared details for all of them together, or open each one.",
+        });
+        queryClient.invalidateQueries({ queryKey: trpc.procurement.getById.queryKey({ id: p.id }) });
+        queryClient.invalidateQueries({ queryKey: trpc.assetCreation.pathKey() });
+      },
+      onError: (err) => toast({ title: "Could not make the forms", description: err.message }),
+    }),
+  );
+
+  const evaluationApproved = p.priceEvaluation?.status === "APPROVED";
+  return (
+    <>
+      {setCount === 0 && evaluationApproved && canMake && (
+        <button
+          type="button"
+          disabled={makeMutation.isPending}
+          onClick={() => makeMutation.mutate({ procurementId: p.id })}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition hover:bg-foreground/90 disabled:opacity-60"
+        >
+          <Sparkles className="size-3.5" />
+          {makeMutation.isPending ? "Making forms…" : "Make from price evaluation"}
+        </button>
+      )}
+      {setCount > 1 && canRead && (
+        <Link
+          href={`/asset-creation/procurement/${p.id}`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
+        >
+          <Layers className="size-3.5" />
+          Edit &amp; sign together
+        </Link>
+      )}
+    </>
+  );
 }
 
 function UnlinkButton({

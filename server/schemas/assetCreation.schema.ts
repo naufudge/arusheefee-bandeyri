@@ -117,3 +117,75 @@ export const rejectAssetCreationSchema = z.object({
 
 export type CreateAssetCreationInput = z.infer<typeof createAssetCreationSchema>;
 export type UpdateAssetCreationInput = z.infer<typeof updateAssetCreationSchema>;
+
+// ----- A procurement's sets, worked on together -----
+
+export const procurementSetsSchema = z.object({
+  procurementId: z.string().min(1),
+});
+
+// Applied to every chosen set. A field left out stays as each set has it;
+// null clears it. No defaults here, so nothing is changed by accident.
+const sharedSetFields = z.object({
+  agencyName: coding.optional(),
+  businessArea: coding.optional(),
+  costCentre: coding.optional(),
+  fund: coding.optional(),
+  functionalArea: coding.optional(),
+  location: assetCreationFields.location.optional(),
+  useOfAsset: optionalText(300),
+  requestedAssetClass: assetCreationFields.requestedAssetClass.optional(),
+  vendor: optionalText(200),
+  manufacturer: optionalText(200),
+  purchasedNew: z.boolean().optional(),
+  acquisitionDate: z.coerce.date().nullable().optional(),
+  acquisitionPrecision: z.enum(["YEAR", "FULL"]).optional(),
+  commenceDate: z.coerce.date().nullable().optional(),
+  countryOfOrigin: optionalText(100),
+  brand: optionalText(200),
+  usefulLifeYears: z.coerce.number().int().min(0).max(100).nullable().optional(),
+  usefulLifeReason: optionalText(500),
+  registerCategory: optionalText(200),
+  registerSubcategory: optionalText(200),
+  registerAssetType: optionalText(200),
+  requestedById: staffId,
+  authorizedById: staffId,
+  sapUpdatedById: staffId,
+});
+
+// What differs from item to item.
+const setRowSchema = z.object({
+  id: z.string().min(1),
+  description1: assetCreationFields.description1,
+  description2: optionalText(200),
+  originalValue: z.coerce.number().nonnegative().nullable(),
+});
+
+export const bulkUpdateAssetCreationSchema = z.object({
+  procurementId: z.string().min(1),
+  ids: z.array(z.string().min(1)).min(1, "Choose at least one form").max(500),
+  shared: sharedSetFields,
+  rows: z.array(setRowSchema).max(500),
+});
+
+// The sets one signer signs in one go; each must be awaiting their signature.
+export const bulkSignSchema = z.object({
+  procurementId: z.string().min(1),
+  ids: z.array(z.string().min(1)).min(1, "Choose at least one form").max(500),
+});
+
+export const bulkSapUpdateSchema = z.object({
+  procurementId: z.string().min(1),
+  sets: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        assetClass: sapUpdateSchema.shape.assetClass,
+        sapAssetNums: sapUpdateSchema.shape.sapAssetNums,
+      }),
+    )
+    .min(1, "Choose at least one form")
+    .max(500),
+});
+
+export type SharedSetFields = z.infer<typeof sharedSetFields>;

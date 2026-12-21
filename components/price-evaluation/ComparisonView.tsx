@@ -105,7 +105,7 @@ export function ComparisonView({ vendors, items, gstRate, selectedVendor }: Comp
                     isChosen ? "font-semibold" : "text-muted-foreground",
                   )}
                 >
-                  {t.quotedAny ? money(t.total) : "—"}
+                  {t.quotedAny ? money(t.total) : vendor.name.trim() ? "No quote" : "—"}
                 </span>
               </div>
             </div>
@@ -244,7 +244,7 @@ export function ComparisonView({ vendors, items, gstRate, selectedVendor }: Comp
               <td className="px-4 pb-3 pt-1.5 text-[11px] font-medium uppercase tracking-[0.14em] sm:px-5" colSpan={2}>
                 Total MVR
               </td>
-              {vendors.map((_, v) => (
+              {vendors.map((vendor, v) => (
                 <td
                   key={v}
                   className={cn(
@@ -253,7 +253,13 @@ export function ComparisonView({ vendors, items, gstRate, selectedVendor }: Comp
                     lowest === v && "text-emerald-700 dark:text-emerald-400",
                   )}
                 >
-                  {comparison.vendors[v].quotedAny ? money(comparison.vendors[v].total) : "—"}
+                  {comparison.vendors[v].quotedAny ? (
+                    money(comparison.vendors[v].total)
+                  ) : vendor.name.trim() ? (
+                    <span className="font-sans text-xs font-normal text-muted-foreground">No quote</span>
+                  ) : (
+                    "—"
+                  )}
                 </td>
               ))}
             </tr>

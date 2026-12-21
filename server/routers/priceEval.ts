@@ -20,6 +20,7 @@ import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getGstRate } from "../lib/settings";
 import { assertFormPdfAccess, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
+import { createSetsFromEvaluation } from "../lib/asset-creation-sets";
 import {
   SINGLE_QUOTE_LIMIT,
   STAGE_ROLE,
@@ -369,15 +370,29 @@ export const priceEvalRouter = router({
       });
     }),
 
-  // Approver (approval to spend). Final step → APPROVED.
+  // Approver (approval to spend). Final step → APPROVED. An asset purchase
+  // then gets a draft asset creation set per item.
   approve: protectedProcedure
     .input(priceEvalByNumSchema)
     .mutation(async ({ ctx, input }) => {
       const pe = await assertStage(ctx, input.evalNum, "PENDING_APPROVAL");
-      return transition(ctx.prisma, pe.id, ctx.session.user.id, "PE_APPROVED", {
+      const result = await transition(ctx.prisma, pe.id, ctx.session.user.id, "PE_APPROVED", {
         status: "APPROVED",
         approvedAt: new Date(),
       });
+
+      // After the approval, not part of it: the approval stands if this
+      // fails, and the procurement page can make the forms later.
+      let assetForms = 0;
+      if (pe.procurementId) {
+        try {
+          const made = await createSetsFromEvaluation(ctx.prisma, pe.procurementId);
+          if ("forms" in made) assetForms = made.forms;
+        } catch (e) {
+          console.error("Draft asset creation forms not made:", e instanceof Error ? e.message : e);
+        }
+      }
+      return { ...result, assetForms };
     }),
 
   // The current stage's assignee sends it back to DRAFT with a comment.
@@ -530,12 +545,12 @@ function sendProblem(pe: Shaped, gstRate: number): string | null {
   if (pe.items.length === 0) return "Add at least one item before sending.";
 
   const comparison = computeComparison(pe.items, pe.vendors, gstRate);
-  // A vendor is either used (named, with prices) or left blank.
+  // Prices need a vendor name. A named vendor without prices was asked but
+  // didn't quote, so staff don't have to type 0 against every item.
   for (const [v, vendor] of pe.vendors.entries()) {
-    const named = vendor.name.trim() !== "";
-    const quoted = comparison.vendors[v].quotedAny;
-    if (named && !quoted) return `${vendor.name} has no prices — enter their quote before sending.`;
-    if (!named && quoted) return `Name vendor ${String.fromCharCode(65 + v)} or clear their prices before sending.`;
+    if (!vendor.name.trim() && comparison.vendors[v].quotedAny) {
+      return `Name vendor ${String.fromCharCode(65 + v)} or clear their prices before sending.`;
+    }
   }
 
   if (pe.selectedVendor == null) return "Choose the vendor to buy from before sending.";
@@ -545,7 +560,7 @@ function sendProblem(pe: Shaped, gstRate: number): string | null {
   if (!chosenTotals?.quotedAll) return `${chosen.name} hasn't quoted every item.`;
 
   if (!singleQuoteAllowed(chosenTotals.total) && pe.vendors.some((v) => !v.name.trim())) {
-    return `Purchases of MVR ${SINGLE_QUOTE_LIMIT.toLocaleString("en-US")} or more need quotes from all three vendors.`;
+    return `Purchases of MVR ${SINGLE_QUOTE_LIMIT.toLocaleString("en-US")} or more need all three vendors named. Leave a vendor's prices blank if they didn't quote.`;
   }
   if (!pe.selectionReason?.trim()) return "Give the reason for choosing this vendor before sending.";
   return null;
