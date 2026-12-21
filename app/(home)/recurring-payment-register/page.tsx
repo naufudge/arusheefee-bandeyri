@@ -223,7 +223,7 @@ const RecurringPaymentRegisterPage = () => {
                       Payment requested
                     </span>
                   )}
-                  <RequirementChips {...r} hasAgreement={r.agreementCount > 0} />
+                  <RequirementChips {...r} hasAgreement={r.includesAgreement} />
                   <AgreementEndPill endsOn={r.agreementEndsOn} quiet />
                 </span>
               </div>

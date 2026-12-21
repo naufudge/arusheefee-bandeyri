@@ -1077,9 +1077,12 @@ model RecurringPayment {
   memoRequired    Boolean @default(false)
   poRequired      Boolean @default(false)
 
+  // Whether it has an agreement. Off: no agreement section, stage, PV
+  // document or end warning; any uploaded one is kept, out of sight.
+  includesAgreement Boolean   @default(false)
   // When the agreement ends; set once one is uploaded, cleared when the last
   // agreement file is removed. Flagged as it nears (lib/recurring-payment.ts).
-  agreementEndsOn DateTime? @db.Date
+  agreementEndsOn   DateTime? @db.Date
 
   // A new PV for any of its periods starts from this template.
   pvTemplateId String?

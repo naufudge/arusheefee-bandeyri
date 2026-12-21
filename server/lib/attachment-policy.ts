@@ -57,6 +57,11 @@ export const STRICT_FILE_MAX_BYTES = 20 * 1024 * 1024;
 
 const missing = (perm: Permission): Refusal => ({ status: 403, error: `Missing permission: ${perm}` });
 
+const AGREEMENT_OFF: Refusal = {
+  status: 409,
+  error: "Switch on the agreement for this recurring payment before uploading it.",
+};
+
 /**
  * Checks the session may act on a type's attachments for a record. Null
  * when allowed. The record must exist. Budget staff may read a procurement's
@@ -77,12 +82,12 @@ export async function checkAttachmentAccess(
   if (!referenceId) return { status: 400, error: "referenceId is required" };
 
   if (type === RECURRING_FILE_TYPES.agreement) {
-    const rp = await prisma.recurringPayment.findUnique({ where: { id: referenceId }, select: { id: true } });
+    const rp = await prisma.recurringPayment.findUnique({ where: { id: referenceId }, select: { includesAgreement: true } });
     if (!rp) return { status: 404, error: "Recurring payment not found" };
     if (action === "read") {
       if (hasPermission(session, "recurringpayment:read")) return null;
-      // It's in the documents of a requested payment's PV.
-      if (hasPermission(session, "pv:create")) {
+      // It's in the documents of a requested payment's PV (while switched on).
+      if (hasPermission(session, "pv:create") && rp.includesAgreement) {
         const requested = await prisma.recurringPaymentPeriod.count({
           where: { recurringPaymentId: referenceId, paymentRequestedAt: { not: null } },
         });
@@ -90,7 +95,9 @@ export async function checkAttachmentAccess(
       }
       return missing("recurringpayment:read");
     }
-    return hasPermission(session, "recurringpayment:update") ? null : missing("recurringpayment:update");
+    if (!hasPermission(session, "recurringpayment:update")) return missing("recurringpayment:update");
+    if (action === "upload" && !rp.includesAgreement) return AGREEMENT_OFF;
+    return null;
   }
 
   if (PERIOD_TYPES.has(type)) {
@@ -165,7 +172,14 @@ export async function stageFileAdded(
   label: string,
 ) {
   if (PERIOD_TYPES.has(type)) return asStageRefusal(() => periodFileAdded(tx, type, referenceId, actorId, label));
-  if (type === RECURRING_FILE_TYPES.agreement) return;
+  if (type === RECURRING_FILE_TYPES.agreement) {
+    // Locked and re-checked: the switch may have gone off since the first check.
+    await tx.recurringPayment.updateMany({ where: { id: referenceId }, data: { updatedAt: new Date() } });
+    const rp = await tx.recurringPayment.findUnique({ where: { id: referenceId }, select: { includesAgreement: true } });
+    if (!rp) throw new StageFileRefusal({ status: 404, error: "Recurring payment not found" });
+    if (!rp.includesAgreement) throw new StageFileRefusal(AGREEMENT_OFF);
+    return;
+  }
   const now = new Date();
   if (type === CEA_SIGNED_FILE_TYPE) {
     // Unconditional, so it always locks; then the status is current.

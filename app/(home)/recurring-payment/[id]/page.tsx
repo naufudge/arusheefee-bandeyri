@@ -151,7 +151,7 @@ const RecurringPaymentPage = ({
         {rp && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground sm:mt-4">
             <FrequencyBadge frequency={rp.frequency} active={rp.active} />
-            <RequirementChips {...rp} hasAgreement={rp.agreementCount > 0} />
+            <RequirementChips {...rp} hasAgreement={rp.includesAgreement} />
             <AgreementEndPill endsOn={rp.agreementEndsOn} quiet />
             <span>PV template: {rp.pvTemplate ? <span className="font-medium text-foreground">{rp.pvTemplate.name}</span> : "none"}</span>
             <span>
@@ -258,55 +258,58 @@ const RecurringPaymentPage = ({
               )}
             </section>
 
-            <section className="rounded-md border bg-card">
-              <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
-                <FileSignature className="size-4 text-muted-foreground" />
-                <h2 className="text-sm font-semibold">Agreement</h2>
-                <span className="text-[11px] text-muted-foreground">
-                  Optional. While one is uploaded, each payment shows it as its first stage and its PV carries it.
-                </span>
-              </header>
-              {rp.agreementCount > 0 ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-5">
-                  <span className={LABEL}>Ends</span>
-                  {rp.agreementEndsOn ? (
-                    <AgreementEndPill endsOn={rp.agreementEndsOn} />
-                  ) : (
-                    <span className="text-xs text-muted-foreground">No end date yet</span>
-                  )}
-                  {canUpdate && (
-                    <AgreementEndDialog
-                      recurringPaymentId={rp.id}
-                      endsOn={rp.agreementEndsOn}
-                      trigger={
-                        <button type="button" className={`${BUTTON} ml-auto`}>
-                          <CalendarClock className="size-3.5" />
-                          {rp.agreementEndsOn ? "Change end date" : "Add end date"}
-                        </button>
-                      }
-                    />
-                  )}
+            {/* Only when it has an agreement (switched on under Edit). */}
+            {rp.includesAgreement && (
+              <section className="rounded-md border bg-card">
+                <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
+                  <FileSignature className="size-4 text-muted-foreground" />
+                  <h2 className="text-sm font-semibold">Agreement</h2>
+                  <span className="text-[11px] text-muted-foreground">
+                    Each payment shows it as its first stage and its PV carries it.
+                  </span>
+                </header>
+                {rp.agreementCount > 0 ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-5">
+                    <span className={LABEL}>Ends</span>
+                    {rp.agreementEndsOn ? (
+                      <AgreementEndPill endsOn={rp.agreementEndsOn} />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">No end date yet</span>
+                    )}
+                    {canUpdate && (
+                      <AgreementEndDialog
+                        recurringPaymentId={rp.id}
+                        endsOn={rp.agreementEndsOn}
+                        trigger={
+                          <button type="button" className={`${BUTTON} ml-auto`}>
+                            <CalendarClock className="size-3.5" />
+                            {rp.agreementEndsOn ? "Change end date" : "Add end date"}
+                          </button>
+                        }
+                      />
+                    )}
+                  </div>
+                ) : (
+                  canUpdate && (
+                    <p className="border-b px-4 py-3 text-xs text-muted-foreground sm:px-5">
+                      Upload the agreement, then add the date it ends to be warned before it does.
+                    </p>
+                  )
+                )}
+                <div className="p-4 sm:p-5">
+                  <AttachmentSection
+                    referenceType={RECURRING_FILE_TYPES.agreement}
+                    referenceId={rp.id}
+                    title="Agreement"
+                    accept="application/pdf,image/png,image/jpeg"
+                    descriptionPlaceholder="Description (optional)"
+                    canAdd={canUpdate}
+                    canDelete={canUpdate}
+                    onChange={() => queryClient.invalidateQueries({ queryKey: trpc.recurringPayment.pathKey() })}
+                  />
                 </div>
-              ) : (
-                canUpdate && (
-                  <p className="border-b px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                    Upload the agreement, then add the date it ends to be warned before it does.
-                  </p>
-                )
-              )}
-              <div className="p-4 sm:p-5">
-                <AttachmentSection
-                  referenceType={RECURRING_FILE_TYPES.agreement}
-                  referenceId={rp.id}
-                  title="Agreement"
-                  accept="application/pdf,image/png,image/jpeg"
-                  descriptionPlaceholder="Description (optional)"
-                  canAdd={canUpdate}
-                  canDelete={canUpdate}
-                  onChange={() => queryClient.invalidateQueries({ queryKey: trpc.recurringPayment.pathKey() })}
-                />
-              </div>
-            </section>
+              </section>
+            )}
           </>
         )}
       </div>

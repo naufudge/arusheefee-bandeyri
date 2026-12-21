@@ -14,7 +14,7 @@ export const FREQUENCY_LABEL: Record<BillingFrequency, string> = {
 };
 
 export const RECURRING_STAGES = [
-  // The recurring payment's agreement: shown while one is uploaded.
+  // The recurring payment's agreement: shown when it has one (switch).
   { key: "agreement", label: "Agreement" },
   { key: "invoice", label: "Invoice" },
   { key: "memo", label: "Internal memo" },
@@ -169,6 +169,9 @@ export function agreementText(status: { state: AgreementState; daysLeft: number 
 
 /** What a period's progress depends on. */
 export interface PeriodLike {
+  /** The recurring payment has an agreement (its switch)… */
+  includesAgreement: boolean;
+  /** …and it's uploaded. */
   hasAgreement: boolean;
   invoiceRequired: boolean;
   memoRequired: boolean;
@@ -199,7 +202,7 @@ export interface PeriodProgress {
 
 export function periodProgress(p: PeriodLike): PeriodProgress {
   const all: Record<RecurringStageKey, StageState> = {
-    agreement: "done",
+    agreement: p.hasAgreement ? "done" : "empty",
     invoice: p.files.invoice > 0 ? "done" : "empty",
     memo: p.files.memo > 0 ? "done" : "empty",
     purchaseOrder: p.poReceivedAt ? "done" : p.poNum || p.files.po > 0 ? "in-progress" : "empty",
@@ -210,7 +213,7 @@ export function periodProgress(p: PeriodLike): PeriodProgress {
         : "empty",
   };
   const shown: Record<RecurringStageKey, boolean> = {
-    agreement: p.hasAgreement,
+    agreement: p.includesAgreement,
     invoice: p.invoiceRequired,
     memo: p.memoRequired,
     purchaseOrder: p.poRequired,
@@ -218,7 +221,7 @@ export function periodProgress(p: PeriodLike): PeriodProgress {
   };
   const stageKeys = RECURRING_STAGES.map((s) => s.key).filter((k) => shown[k]);
   const stages = Object.fromEntries(stageKeys.map((k) => [k, all[k]])) as PeriodProgress["stages"];
-  // The agreement is always done, so it alone doesn't start a period.
+  // The agreement belongs to the recurring payment, so it doesn't start a period.
   const currentStage = [...stageKeys].reverse().find((k) => k !== "agreement" && stages[k] !== "empty") ?? null;
   return { stages, stageKeys, completed: all.pv === "done", currentStage };
 }

@@ -194,7 +194,12 @@ function trackerDetail(p: PeriodDetail): Partial<Record<string, React.ReactNode>
   const files = (n: number) => (n ? `${n} file${n === 1 ? "" : "s"}` : undefined);
   const end = agreementStatus(p.recurringPayment.agreementEndsOn);
   return {
-    agreement: end && end.state !== "active" ? agreementText(end, p.recurringPayment.agreementEndsOn!) : "On file",
+    agreement:
+      p.recurringPayment.agreementCount === 0
+        ? "Not uploaded"
+        : end && end.state !== "active"
+          ? agreementText(end, p.recurringPayment.agreementEndsOn!)
+          : "On file",
     invoice: files(p.files.invoice),
     memo: files(p.files.memo),
     purchaseOrder: p.poReceivedAt

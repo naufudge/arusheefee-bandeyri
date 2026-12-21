@@ -19,6 +19,7 @@ type Existing = {
   name: string;
   frequency: BillingFrequency;
   active: boolean;
+  includesAgreement: boolean;
   invoiceRequired: boolean;
   memoRequired: boolean;
   poRequired: boolean;
@@ -38,6 +39,7 @@ export function RecurringPaymentDialog({ trigger, recurring }: { trigger: React.
   const [name, setName] = useState("");
   const [frequency, setFrequency] = useState<BillingFrequency>("MONTHLY");
   const [active, setActive] = useState(true);
+  const [includesAgreement, setIncludesAgreement] = useState(false);
   const [invoiceRequired, setInvoiceRequired] = useState(false);
   const [memoRequired, setMemoRequired] = useState(false);
   const [poRequired, setPoRequired] = useState(false);
@@ -53,6 +55,7 @@ export function RecurringPaymentDialog({ trigger, recurring }: { trigger: React.
       setName(recurring?.name ?? "");
       setFrequency(recurring?.frequency ?? "MONTHLY");
       setActive(recurring?.active ?? true);
+      setIncludesAgreement(recurring?.includesAgreement ?? false);
       setInvoiceRequired(recurring?.invoiceRequired ?? false);
       setMemoRequired(recurring?.memoRequired ?? false);
       setPoRequired(recurring?.poRequired ?? false);
@@ -95,6 +98,7 @@ export function RecurringPaymentDialog({ trigger, recurring }: { trigger: React.
       name: name.trim(),
       frequency,
       active,
+      includesAgreement,
       invoiceRequired,
       memoRequired,
       poRequired,
@@ -161,6 +165,21 @@ export function RecurringPaymentDialog({ trigger, recurring }: { trigger: React.
                   ? "Fixed: it already has payments."
                   : "From the month (or year) it's set up in, any period without a payment shows as missing on the dashboard."}
               </span>
+            </div>
+
+            <div className="grid gap-2">
+              <span className={LABEL}>Agreement</span>
+              <KindSwitch
+                on={includesAgreement}
+                onToggle={() => setIncludesAgreement((v) => !v)}
+                title="It has an agreement"
+                text="Uploaded once, on this recurring payment. Each payment shows it as a stage and its PV carries it, and you're warned before it ends."
+              />
+              {recurring?.includesAgreement && !includesAgreement && (
+                <span className="text-xs text-amber-700 dark:text-amber-400">
+                  An agreement already uploaded is kept, but it&apos;s hidden and left out of PVs until you switch this back on.
+                </span>
+              )}
             </div>
 
             <div className="grid gap-2">

@@ -56,27 +56,34 @@ function StageHeader({
 
 /** The recurring payment's agreement, read-only here (managed on its page). */
 export function AgreementStage({ p, index }: { p: PeriodDetail; index: number }) {
+  const uploaded = p.recurringPayment.agreementCount > 0;
   return (
     <section className="rounded-md border bg-card">
       <StageHeader index={index} icon={FileSignature} title="Agreement">
-        <Pill tone="done">On file</Pill>
+        {uploaded ? <Pill tone="done">On file</Pill> : <Pill tone="active">Not uploaded</Pill>}
         <AgreementEndPill endsOn={p.recurringPayment.agreementEndsOn} />
         <Link
           href={`/recurring-payment/${encodeURIComponent(p.recurringPayment.id)}`}
           className="text-[11px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
         >
-          Managed on the recurring payment
+          {uploaded ? "Managed on the recurring payment" : "Upload it on the recurring payment"}
         </Link>
       </StageHeader>
-      <div className="p-4 sm:p-5">
-        <AttachmentSection
-          referenceType={RECURRING_FILE_TYPES.agreement}
-          referenceId={p.recurringPayment.id}
-          title="Agreement"
-          canAdd={false}
-          canDelete={false}
-        />
-      </div>
+      {uploaded ? (
+        <div className="p-4 sm:p-5">
+          <AttachmentSection
+            referenceType={RECURRING_FILE_TYPES.agreement}
+            referenceId={p.recurringPayment.id}
+            title="Agreement"
+            canAdd={false}
+            canDelete={false}
+          />
+        </div>
+      ) : (
+        <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
+          This recurring payment has an agreement, but it isn&apos;t uploaded yet. Its PVs carry it once it is.
+        </p>
+      )}
     </section>
   );
 }

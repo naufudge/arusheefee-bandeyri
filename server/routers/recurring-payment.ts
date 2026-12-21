@@ -74,6 +74,7 @@ const recurringSelect = {
   name: true,
   frequency: true,
   active: true,
+  includesAgreement: true,
   agreementEndsOn: true,
   invoiceRequired: true,
   memoRequired: true,
@@ -110,8 +111,16 @@ async function fileCounts(db: Db, periodIds: string[], recurringIds: string[]) {
   return { files, agreements };
 }
 
+type Agreement = { included: boolean; uploaded: boolean };
+
+/** The agreement as every view shows it: nothing while it's switched off. */
+const agreementView = (rp: { includesAgreement: boolean; agreementEndsOn: Date | null }, count: number) => ({
+  agreementCount: rp.includesAgreement ? count : 0,
+  agreementEndsOn: rp.includesAgreement ? rp.agreementEndsOn : null,
+});
+
 // A period with its derived state, as every view shows it.
-function summarizePeriod(p: PeriodRow, frequency: BillingFrequency, hasAgreement: boolean, files: Files) {
+function summarizePeriod(p: PeriodRow, frequency: BillingFrequency, agreement: Agreement, files: Files) {
   return {
     id: p.id,
     periodStart: p.periodStart,
@@ -146,7 +155,7 @@ function summarizePeriod(p: PeriodRow, frequency: BillingFrequency, hasAgreement
         totalMvr: total.mvr,
       };
     }),
-    progress: periodProgress({ ...p, hasAgreement, files }),
+    progress: periodProgress({ ...p, includesAgreement: agreement.included, hasAgreement: agreement.uploaded, files }),
   };
 }
 
@@ -216,17 +225,17 @@ export const recurringPaymentRouter = router({
     );
     const now = new Date();
     return rows.map(({ periods, ...rp }) => {
-      const hasAgreement = agreements(rp.id) > 0;
+      const agreement = { included: rp.includesAgreement, uploaded: agreements(rp.id) > 0 };
       const currentStart = periodContaining(rp.frequency, now);
       const current = periods.find((p) => p.periodStart.getTime() === currentStart.getTime());
       return {
         ...rp,
-        agreementCount: agreements(rp.id),
+        ...agreementView(rp, agreements(rp.id)),
         paymentCount: periods.length,
         openRequests: periods.filter((p) => paymentRequestState({ requestedAt: p.paymentRequestedAt, closedAt: p.paymentRequestClosedAt, pvCount: p.pvs.length }) === "open").length,
         currentKey: periodKey(rp.frequency, currentStart),
         currentLabel: periodLabel(rp.frequency, currentStart),
-        current: current ? summarizePeriod(current, rp.frequency, hasAgreement, files(current.id)) : null,
+        current: current ? summarizePeriod(current, rp.frequency, agreement, files(current.id)) : null,
         ...outstanding(rp, periods.map((p) => p.periodStart), now),
       };
     });
@@ -243,6 +252,7 @@ export const recurringPaymentRouter = router({
         frequency: true,
         createdAt: true,
         active: true,
+        includesAgreement: true,
         agreementEndsOn: true,
         periods: { select: { periodStart: true } },
       },
@@ -262,7 +272,7 @@ export const recurringPaymentRouter = router({
     // Agreements ending soon or already ended, soonest first.
     const agreements = rows
       .flatMap((rp) => {
-        const status = agreementStatus(rp.agreementEndsOn, now);
+        const status = rp.includesAgreement ? agreementStatus(rp.agreementEndsOn, now) : null;
         return status && status.state !== "active" ? [{ id: rp.id, name: rp.name, endsOn: rp.agreementEndsOn!, ...status }] : [];
       })
       .sort((a, b) => a.daysLeft - b.daysLeft);
@@ -284,7 +294,7 @@ export const recurringPaymentRouter = router({
       if (!rp) throw notFound();
       const { periods, ...rest } = rp;
       const { files, agreements } = await fileCounts(ctx.prisma, periods.map((p) => p.id), [rp.id]);
-      const hasAgreement = agreements(rp.id) > 0;
+      const agreement = { included: rp.includesAgreement, uploaded: agreements(rp.id) > 0 };
       const due = outstanding(rp, periods.map((p) => p.periodStart));
       // The New payment dialog's suggestion: the oldest missing period, the
       // upcoming one, else the first free one from this period on.
@@ -293,8 +303,8 @@ export const recurringPaymentRouter = router({
       while (taken.has(periodKey(rp.frequency, free))) free = addPeriods(rp.frequency, free, 1);
       return {
         ...rest,
-        agreementCount: agreements(rp.id),
-        periods: periods.map((p) => summarizePeriod(p, rp.frequency, hasAgreement, files(p.id))),
+        ...agreementView(rp, agreements(rp.id)),
+        periods: periods.map((p) => summarizePeriod(p, rp.frequency, agreement, files(p.id))),
         ...due,
         suggestedKey: due.missing[0]?.key ?? due.upcoming?.key ?? periodKey(rp.frequency, free),
       };
@@ -323,8 +333,8 @@ export const recurringPaymentRouter = router({
         }),
       ]);
       return {
-        recurringPayment: { ...rp, agreementCount },
-        ...summarizePeriod(period, rp.frequency, agreementCount > 0, files),
+        recurringPayment: { ...rp, ...agreementView(rp, agreementCount) },
+        ...summarizePeriod(period, rp.frequency, { included: rp.includesAgreement, uploaded: agreementCount > 0 }, files),
         events,
       };
     }),
@@ -339,6 +349,7 @@ export const recurringPaymentRouter = router({
             name: input.name,
             frequency: input.frequency,
             active: input.active,
+            includesAgreement: input.includesAgreement,
             invoiceRequired: input.invoiceRequired,
             memoRequired: input.memoRequired,
             poRequired: input.poRequired,
@@ -379,6 +390,7 @@ export const recurringPaymentRouter = router({
               name: input.name,
               frequency: input.frequency,
               active: input.active,
+              includesAgreement: input.includesAgreement,
               invoiceRequired: input.invoiceRequired,
               memoRequired: input.memoRequired,
               poRequired: input.poRequired,
@@ -416,8 +428,8 @@ export const recurringPaymentRouter = router({
       return { success: true };
     }),
 
-  // The agreement's end date: only while an agreement is uploaded (removing
-  // the last one clears it, server/lib/recurring-payment.ts).
+  // The agreement's end date: only while it's switched on and uploaded
+  // (removing the last one clears it, server/lib/recurring-payment.ts).
   setAgreementEnd: permissionProcedure("recurringpayment:update")
     .input(setAgreementEndSchema)
     .mutation(async ({ ctx, input }) => {
@@ -426,6 +438,10 @@ export const recurringPaymentRouter = router({
         const { count } = await tx.recurringPayment.updateMany({ where: { id: input.id }, data: { updatedAt: new Date() } });
         if (count === 0) throw notFound();
         if (input.endsOn) {
+          const rp = await tx.recurringPayment.findUniqueOrThrow({ where: { id: input.id }, select: { includesAgreement: true } });
+          if (!rp.includesAgreement) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Switch on the agreement for this recurring payment first." });
+          }
           const files = await tx.attachment.count({
             where: { reference_id: input.id, reference_type: RECURRING_FILE_TYPES.agreement },
           });

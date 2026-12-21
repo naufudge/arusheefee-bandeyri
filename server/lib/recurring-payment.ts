@@ -196,7 +196,7 @@ type BundleFile = { id: number; mimeType: string | null; originalName: string | 
 
 /**
  * A recurring payment PV's reference documents, in print order: invoices,
- * the PO, the internal memo, the agreement.
+ * the PO, the internal memo, the agreement (while it's switched on).
  */
 export async function recurringBundleDocs(
   db: Pick<PrismaClient, "recurringPaymentPeriod" | "attachment">,
@@ -204,14 +204,16 @@ export async function recurringBundleDocs(
 ): Promise<{ docs: PvBundleDoc[] } | null> {
   const period = await db.recurringPaymentPeriod.findUnique({
     where: { id: periodId },
-    select: { id: true, recurringPaymentId: true },
+    select: { id: true, recurringPaymentId: true, recurringPayment: { select: { includesAgreement: true } } },
   });
   if (!period) return null;
   const files = await db.attachment.findMany({
     where: {
       OR: [
         { reference_id: period.id, reference_type: { in: [...PERIOD_FILE_TYPES] } },
-        { reference_id: period.recurringPaymentId, reference_type: RECURRING_FILE_TYPES.agreement },
+        ...(period.recurringPayment.includesAgreement
+          ? [{ reference_id: period.recurringPaymentId, reference_type: RECURRING_FILE_TYPES.agreement }]
+          : []),
       ],
     },
     select: { id: true, mimeType: true, originalName: true, description: true, reference_type: true },

@@ -8,6 +8,7 @@ const fields = {
   name: z.string().trim().min(1, "Give the recurring payment a name").max(200),
   frequency: z.enum(["MONTHLY", "ANNUAL"]),
   active: z.boolean().default(true),
+  includesAgreement: z.boolean().default(false),
   invoiceRequired: z.boolean().default(false),
   memoRequired: z.boolean().default(false),
   poRequired: z.boolean().default(false),
