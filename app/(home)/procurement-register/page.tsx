@@ -20,6 +20,7 @@ import { StageTracker, ProcurementStatusPill } from "@/components/procurement/St
 import { ProcurementDialog } from "@/components/procurement/ProcurementDialog";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
+import { formNumRange } from "@/lib/asset-creation";
 import { useTRPC } from "@/lib/trpc";
 import { formatNumberWithCommas } from "@/utils/helpers";
 
@@ -237,15 +238,30 @@ const ProcurementRegisterPage = () => {
           </div>
         ) : (
           filtered.map((p) => {
+            // One chip per kind, in stage order: an asset purchase can have a
+            // form per piece, so its forms (and many PVs) fold into one chip.
+            const formNums = p.assetCreations
+              .flatMap((ac) => ac.formNums)
+              .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+            const pvNums = p.pvs.map((pv) => pv.pvNum);
             const chips = [
-              p.poNum && `PO ${p.poNum}${p.poReceivedAt ? " · received" : ""}`,
-              p.gsrForm && `GSR ${p.gsrForm.gsrFormNum}`,
-              p.priceEvaluation && `PE ${p.priceEvaluation.evalNum}`,
-              ...p.assetCreations.map((ac) => `ACF ${ac.formRange}`),
-              p.capitalExpenditure && `CEA ${p.capitalExpenditure.ceaNum}`,
-              p.assets.length ? `${p.assets.length} asset${p.assets.length === 1 ? "" : "s"}` : null,
-              ...p.pvs.map((pv) => `PV ${pv.pvNum}`),
-            ].filter((c): c is string => Boolean(c));
+              p.gsrForm && { kind: "GSR", value: p.gsrForm.gsrFormNum },
+              p.priceEvaluation && { kind: "PE", value: p.priceEvaluation.evalNum },
+              formNums.length > 0 && {
+                kind: "ACF",
+                value: formNumRange(formNums),
+                count: formNums.length > 1 ? `${formNums.length} forms` : undefined,
+                title: formNums.join(", "),
+              },
+              p.capitalExpenditure && { kind: "CEA", value: p.capitalExpenditure.ceaNum },
+              p.poNum && { kind: "PO", value: p.poNum, count: p.poReceivedAt ? "received" : undefined },
+              p.assets.length > 0 && { kind: "Assets", value: String(p.assets.length) },
+              pvNums.length > 0 && {
+                kind: pvNums.length === 1 ? "PV" : "PVs",
+                value: pvNums.length <= 2 ? pvNums.join(", ") : `${pvNums[0]} +${pvNums.length - 1}`,
+                title: pvNums.join(", "),
+              },
+            ].filter((c): c is DocChipProps => Boolean(c));
             const paid = p.pvs.filter((pv) => pv.status === "POSTED").reduce((s, pv) => s + pv.totalMvr, 0);
             return (
               <Link
@@ -274,14 +290,9 @@ const ProcurementRegisterPage = () => {
                     </span>
                   </span>
                   {chips.length > 0 && (
-                    <span className="mt-2 flex flex-wrap gap-1.5">
+                    <span className="mt-2.5 flex flex-wrap gap-1.5">
                       {chips.map((c) => (
-                        <span
-                          key={c}
-                          className="rounded border bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
-                        >
-                          {c}
-                        </span>
+                        <DocChip key={c.kind} {...c} />
                       ))}
                     </span>
                   )}
@@ -300,5 +311,21 @@ const ProcurementRegisterPage = () => {
     </div>
   );
 };
+
+type DocChipProps = { kind: string; value: string; count?: string; title?: string };
+
+// A document kind and its number(s): "ACF 1506/2026/050–109 · 60 forms".
+function DocChip({ kind, value, count, title }: DocChipProps) {
+  return (
+    <span
+      title={title}
+      className="inline-flex max-w-full items-center gap-1.5 rounded border bg-background px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+    >
+      <span className="font-semibold uppercase tracking-[0.06em] text-foreground/70">{kind}</span>
+      <span className="truncate font-mono">{value}</span>
+      {count && <span className="shrink-0 border-l pl-1.5">{count}</span>}
+    </span>
+  );
+}
 
 export default ProcurementRegisterPage;
