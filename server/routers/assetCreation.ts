@@ -375,6 +375,44 @@ export const assetCreationRouter = router({
       return { procurement, sets };
     }),
 
+  // Every set on a procurement as pdfPayload gives one, for downloading
+  // them together (one PDF, or a .zip of one PDF per set).
+  procurementPdfPayloads: permissionProcedure("assetcreation:read")
+    .input(procurementSetsSchema)
+    .query(async ({ ctx, input }) => {
+      const procurement = await ctx.prisma.procurement.findUnique({
+        where: { id: input.procurementId },
+        select: { id: true, title: true },
+      });
+      if (!procurement) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "That procurement no longer exists." });
+      }
+      const sets = await ctx.prisma.assetCreation.findMany({
+        where: { procurementId: input.procurementId },
+        include: baseInclude,
+      });
+      sets.sort((a, b) => (a.forms[0]?.formNum ?? "").localeCompare(b.forms[0]?.formNum ?? "", undefined, { numeric: true }));
+
+      // The same few people sign every set: fetch each signature once.
+      const cache = new Map<string, Promise<string | null>>();
+      const signed = (at: Date | null, staffId: string | null) => {
+        if (!at || !staffId) return Promise.resolve(null);
+        if (!cache.has(staffId)) cache.set(staffId, getSignatureDataUrl(ctx.prisma, staffId));
+        return cache.get(staffId)!;
+      };
+      const payloads = await Promise.all(
+        sets.map(async (ac) => {
+          const [requestedBy, authorizedBy, sapUpdatedBy] = await Promise.all([
+            signed(ac.sentAt, ac.requestedById),
+            signed(ac.authorizedAt, ac.authorizedById),
+            signed(ac.sapUpdatedAt, ac.sapUpdatedById),
+          ]);
+          return { ...ac, signatures: { requestedBy, authorizedBy, sapUpdatedBy } };
+        }),
+      );
+      return { procurement, sets: payloads };
+    }),
+
   // Makes the draft sets from the approved price evaluation, for when that
   // didn't happen by itself (e.g. marked an asset purchase afterwards). The
   // Bandeyri GSR approval is needed here too.

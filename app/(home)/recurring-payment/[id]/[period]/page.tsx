@@ -178,7 +178,7 @@ const RecurringPeriodPage = ({ params }: { params: Promise<{ id: string; period:
                 case "purchaseOrder":
                   return <PoStage key={key} p={p} index={i} canManage={canManagePo} canReceive={canReceive} />;
                 case "pv":
-                  return <PaymentStage key={key} p={p} index={i} canCreatePv={canCreatePv} />;
+                  return <PaymentStage key={key} p={p} index={i} canCreatePv={canCreatePv} canLink={canUpdate} />;
               }
             })}
           </>

@@ -31,6 +31,9 @@ export const createPeriodSchema = z.object({ id, year, month: month.optional().n
 
 export const periodIdSchema = z.object({ periodId: id });
 
+// Linking an existing PV to a period's payment, or unlinking it.
+export const periodPvSchema = z.object({ periodId: id, pvId: id });
+
 // The purchase order stage. A blank PO number clears it (before receipt).
 export const setPeriodPoSchema = z.object({
   periodId: id,

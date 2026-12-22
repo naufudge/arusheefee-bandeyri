@@ -472,6 +472,15 @@ function FormPage({ data, form }: { data: AssetCreationPdfData; form: AssetCreat
   );
 }
 
+/** Several sets in one document (a procurement's forms): each set's forms in turn. */
+export function AssetCreationPdfBook({ sets, title }: { sets: AssetCreationPdfData[]; title: string }) {
+  return (
+    <Document title={title} author="National Archives of Maldives">
+      {sets.flatMap((data) => data.forms.map((form) => <FormPage key={form.formNum} data={data} form={form} />))}
+    </Document>
+  );
+}
+
 export default function AssetCreationPdf({ data }: { data: AssetCreationPdfData }) {
   const title = data.forms.length
     ? `Asset creation form ${data.forms[0].formNum}`

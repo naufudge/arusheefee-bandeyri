@@ -5,6 +5,7 @@ import {
   createPeriodSchema,
   createRecurringPaymentSchema,
   periodIdSchema,
+  periodPvSchema,
   periodReasonSchema,
   receivePeriodPoSchema,
   recurringPaymentIdSchema,
@@ -13,7 +14,7 @@ import {
   updateRecurringPaymentSchema,
   setAgreementEndSchema,
 } from "../schemas/recurring-payment.schema";
-import { tidyPoNum } from "../lib/procurement";
+import { resolvePvLink, tidyPoNum } from "../lib/procurement";
 import { claimPoNumber, joinPvsByPo, poTakenError } from "../lib/po-number";
 import { openRecurringRequestWhere, periodFileCounts } from "../lib/recurring-payment";
 import { equalsCi } from "../lib/search";
@@ -683,6 +684,82 @@ export const recurringPaymentRouter = router({
             comment: input.reason,
           },
         });
+      });
+      return { success: true };
+    }),
+
+  // ----- Linking existing PVs (as a procurement does) -----
+
+  // PVs in no procurement and no recurring payment, for the "Link existing" picker.
+  pvLinkCandidates: permissionProcedure("recurringpayment:update").query(async ({ ctx }) => {
+    const rows = await ctx.prisma.pV.findMany({
+      where: { procurementId: null, recurringPaymentPeriodId: null },
+      select: { id: true, pvNum: true, vendor: true, poNum: true },
+      orderBy: { date: "desc" },
+    });
+    return rows.map((r) => ({ id: r.id, label: r.pvNum, hint: r.poNum ? `${r.vendor} · PO ${r.poNum}` : r.vendor }));
+  }),
+
+  linkPv: permissionProcedure("recurringpayment:update")
+    .input(periodPvSchema)
+    .mutation(async ({ ctx, input }) => {
+      const pv = await ctx.prisma.pV.findUnique({
+        where: { id: input.pvId },
+        select: {
+          pvNum: true,
+          poNum: true,
+          recurringPaymentPeriodId: true,
+          recurringPaymentPeriod: { select: { periodStart: true, recurringPayment: { select: { name: true, frequency: true } } } },
+          procurement: { select: { title: true } },
+        },
+      });
+      if (!pv) throw new TRPCError({ code: "NOT_FOUND", message: "That PV no longer exists." });
+      if (pv.recurringPaymentPeriodId === input.periodId) return { success: true };
+      const other = pv.recurringPaymentPeriod;
+      if (other) {
+        const name = `${other.recurringPayment.name} · ${periodLabel(other.recurringPayment.frequency, other.periodStart)}`;
+        throw new TRPCError({ code: "CONFLICT", message: `PV ${pv.pvNum} already pays ${name}. Unlink it there first.` });
+      }
+      if (pv.procurement) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `PV ${pv.pvNum} is part of procurement "${pv.procurement.title}". Unlink it there first.`,
+        });
+      }
+      // Its PO number must agree with this payment's (and not be another's).
+      await resolvePvLink(ctx.prisma, pv.poNum, { recurringPaymentPeriodId: input.periodId });
+      // Guarded, in case it was linked elsewhere meanwhile.
+      const { count } = await ctx.prisma.pV.updateMany({
+        where: { id: input.pvId, procurementId: null, recurringPaymentPeriodId: null },
+        data: { recurringPaymentPeriodId: input.periodId },
+      });
+      if (count === 0) {
+        throw new TRPCError({ code: "CONFLICT", message: `PV ${pv.pvNum} was just linked elsewhere. Reload and try again.` });
+      }
+      return { success: true };
+    }),
+
+  unlinkPv: permissionProcedure("recurringpayment:update")
+    .input(periodPvSchema)
+    .mutation(async ({ ctx, input }) => {
+      const pv = await ctx.prisma.pV.findUnique({
+        where: { id: input.pvId },
+        select: { pvNum: true, poNum: true, recurringPaymentPeriodId: true, recurringPaymentPeriod: { select: { poNum: true } } },
+      });
+      if (!pv || pv.recurringPaymentPeriodId !== input.periodId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "That PV isn't linked to this payment." });
+      }
+      // PVs join a payment by its PO number, so this one would come straight back.
+      const po = tidyPoNum(pv.poNum);
+      if (po && po === pv.recurringPaymentPeriod?.poNum) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `PV ${pv.pvNum} carries this payment's PO ${po}, so it would be linked again. Change the PV's PO number instead.`,
+        });
+      }
+      await ctx.prisma.pV.updateMany({
+        where: { id: input.pvId, recurringPaymentPeriodId: input.periodId },
+        data: { recurringPaymentPeriodId: null },
       });
       return { success: true };
     }),

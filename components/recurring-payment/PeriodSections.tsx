@@ -4,9 +4,34 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { format } from "date-fns";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Circle, FileCheck2, FileSignature, Hash, NotebookPen, PackageCheck, Plus, ReceiptText, ScrollText, Undo2 } from "lucide-react";
+import {
+  Check,
+  Circle,
+  FileCheck2,
+  FileSignature,
+  Hash,
+  Link2,
+  NotebookPen,
+  PackageCheck,
+  Plus,
+  ReceiptText,
+  ScrollText,
+  Undo2,
+  Unlink,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import { StatusPill } from "@/components/approval/StatusPill";
@@ -17,6 +42,7 @@ import { useTRPC } from "@/lib/trpc";
 import { RECURRING_FILE_TYPES } from "@/lib/recurring-payment";
 import { formatNumberWithCommas } from "@/utils/helpers";
 import { AgreementEndPill, BUTTON, LABEL, Pill, requestText, type PeriodDetail } from "./bits";
+import { LinkPvDialog } from "./LinkPvDialog";
 
 const ACCEPT = "application/pdf,image/png,image/jpeg";
 const PO_KINDS = new Set(["PO_NUMBER_CHANGED", "PO_RECEIVED", "PO_RECEIPT_UNDONE"]);
@@ -357,10 +383,24 @@ function ReceiveDialog({ p, trigger }: { p: PeriodDetail; trigger: React.ReactNo
 }
 
 /** The payment: the request's state and the PVs raised for it. */
-export function PaymentStage({ p, index, canCreatePv }: { p: PeriodDetail; index: number; canCreatePv: boolean }) {
+export function PaymentStage({
+  p,
+  index,
+  canCreatePv,
+  canLink,
+}: {
+  p: PeriodDetail;
+  index: number;
+  canCreatePv: boolean;
+  /** recurringpayment:update: link existing PVs and unlink them. */
+  canLink: boolean;
+}) {
   const lastOf = (kind: string) => [...p.events].reverse().find((e) => e.kind === kind);
   const closedReason = p.paymentRequest === "closed" ? lastOf("PAYMENT_REQUEST_CLOSED")?.comment : null;
-  const tone = p.paymentRequest === "paid" ? "done" : p.paymentRequest ? "active" : "idle";
+  // A PV can be linked before (or without) a payment request.
+  const linkedOnly = !p.paymentRequest && p.pvs.length > 0;
+  const tone = p.paymentRequest === "paid" || linkedOnly ? "done" : p.paymentRequest ? "active" : "idle";
+  const showCreate = canCreatePv && p.paymentRequest && p.pvs.length === 0;
   return (
     <section className="rounded-md border bg-card">
       <StageHeader index={index} icon={ScrollText} title="Payment">
@@ -371,30 +411,46 @@ export function PaymentStage({ p, index, canCreatePv }: { p: PeriodDetail; index
               ? "Closed"
               : p.paymentRequest === "paid"
                 ? "PV raised"
-                : "Not requested yet"}
+                : linkedOnly
+                  ? "PV linked"
+                  : "Not requested yet"}
         </Pill>
         <span className="text-[11px] text-muted-foreground">
           {p.paymentRequest === "closed" && closedReason ? `Closed: ${closedReason}` : requestText(p)}
           {p.paymentRequestedAt && p.paymentRequest !== "closed" ? ` · requested ${format(new Date(p.paymentRequestedAt), "d MMM yyyy")}` : ""}
         </span>
-        {canCreatePv && p.paymentRequest && p.pvs.length === 0 && (
-          <div className="ml-auto">
-            <Link href={`/create?${new URLSearchParams({ recurringPeriodId: p.id })}`} className={cn(BUTTON, "border-foreground bg-foreground text-background hover:bg-foreground/90")}>
-              <Plus className="size-3.5" />
-              Create PV
-            </Link>
+        {(showCreate || canLink) && (
+          <div className="ml-auto flex items-center gap-2">
+            {canLink && (
+              <LinkPvDialog
+                periodId={p.id}
+                trigger={
+                  <button type="button" className={BUTTON}>
+                    <Link2 className="size-3.5" />
+                    Link existing
+                  </button>
+                }
+              />
+            )}
+            {showCreate && (
+              <Link href={`/create?${new URLSearchParams({ recurringPeriodId: p.id })}`} className={cn(BUTTON, "border-foreground bg-foreground text-background hover:bg-foreground/90")}>
+                <Plus className="size-3.5" />
+                Create PV
+              </Link>
+            )}
           </div>
         )}
       </StageHeader>
       {p.pvs.length === 0 ? (
         <p className="px-4 py-5 text-sm text-muted-foreground sm:px-5">
           No PV yet.{p.poNum ? ` PVs with PO ${p.poNum} are added automatically.` : ""}
+          {canLink ? " An existing PV can be linked too." : ""}
         </p>
       ) : (
         <ul className="divide-y">
           {p.pvs.map((pv) => (
-            <li key={pv.id}>
-              <Link href={`/pv/${encodeURIComponent(pv.pvNum)}`} className="flex min-w-0 items-center gap-3 px-4 py-3 transition hover:bg-muted/30 sm:gap-5 sm:px-5">
+            <li key={pv.id} className="flex min-w-0 items-center gap-3 px-4 py-3 sm:gap-5 sm:px-5">
+              <Link href={`/pv/${encodeURIComponent(pv.pvNum)}`} className="flex min-w-0 flex-1 items-center gap-3 transition hover:opacity-80 sm:gap-5">
                 <span className="w-[110px] shrink-0 truncate font-mono text-sm font-medium sm:w-[150px]">{pv.pvNum}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">
@@ -408,11 +464,55 @@ export function PaymentStage({ p, index, canCreatePv }: { p: PeriodDetail; index
                   {pv.currency} {formatNumberWithCommas(pv.total) ?? "0.00"}
                 </span>
               </Link>
+              {canLink && <UnlinkPvButton periodId={p.id} pvId={pv.id} pvNum={pv.pvNum} />}
             </li>
           ))}
         </ul>
       )}
       <StageActivity events={p.events.filter((e) => REQUEST_KINDS.has(e.kind))} />
     </section>
+  );
+}
+
+// Takes a PV off this payment (the PV itself is unchanged), as a procurement's unlink does.
+function UnlinkPvButton({ periodId, pvId, pvNum }: { periodId: string; pvId: string; pvNum: string }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const unlinkMutation = useMutation(
+    trpc.recurringPayment.unlinkPv.mutationOptions({
+      onSuccess: () => {
+        toast({ title: `PV ${pvNum} unlinked` });
+        queryClient.invalidateQueries({ queryKey: trpc.recurringPayment.pathKey() });
+        queryClient.invalidateQueries({ queryKey: trpc.pv.pathKey() });
+      },
+      onError: (err) => toast({ title: "Could not unlink", description: err.message }),
+    }),
+  );
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Unlink PV ${pvNum}`}
+          title="Unlink from this payment"
+          className="shrink-0 rounded p-1.5 text-muted-foreground transition hover:bg-muted hover:text-red-600"
+        >
+          <Unlink className="size-4" />
+        </button>
+      </AlertDialogTrigger>
+      <AlertDialogContent className="bg-card">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Unlink PV {pvNum}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            It&apos;s removed from this payment only. The PV itself isn&apos;t changed, and it can be linked again.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="gap-2">
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={() => unlinkMutation.mutate({ periodId, pvId })}>Unlink</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

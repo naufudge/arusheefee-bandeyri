@@ -48,6 +48,7 @@ import { ProcurementDialog } from "@/components/procurement/ProcurementDialog";
 import { LinkDocumentDialog } from "@/components/procurement/LinkDocumentDialog";
 import { PurchaseOrderSection } from "@/components/procurement/PurchaseOrderSection";
 import { BandeyriGsrSection } from "@/components/procurement/BandeyriGsrSection";
+import { DownloadProcurementForms } from "@/components/asset-creation/DownloadAssetCreationPdf";
 import type { ProcurementSummary } from "@/components/procurement/types";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useToast } from "@/hooks/use-toast";
@@ -586,6 +587,13 @@ function AssetSetsActions({
           <Layers className="size-3.5" />
           Edit &amp; sign together
         </Link>
+      )}
+      {setCount > 0 && canRead && (
+        <DownloadProcurementForms
+          procurementId={p.id}
+          setCount={setCount}
+          formCount={p.assetCreations.reduce((n, ac) => n + ac.formCount, 0)}
+        />
       )}
     </>
   );
