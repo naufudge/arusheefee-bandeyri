@@ -146,13 +146,14 @@ function buildDefaults(
 // A value shown read-only because the price evaluation supplies it.
 function LiveValue({ label, children, dv }: { label: string; children: React.ReactNode; dv?: boolean }) {
   return (
-    <div className="grid gap-1.5">
-      <span className="text-sm font-medium">{label}</span>
+    // Laid out like a FormItem, so it lines up with the inputs beside it.
+    <div className="space-y-2">
+      <span className="text-sm font-medium leading-none">{label}</span>
       <div
         dir={dv ? "rtl" : undefined}
         className={cn(
           "flex min-h-10 items-center rounded-md border border-dashed bg-muted/40 px-3 py-1.5 text-sm",
-          dv && cn(DHIVEHI_INPUT, "leading-7"),
+          dv && cn(DHIVEHI_INPUT, "py-1 leading-7"),
         )}
       >
         {children ?? <span className="text-muted-foreground">Not set on the evaluation</span>}
@@ -427,11 +428,11 @@ export function CeaForm({ cea, live: liveProp, feDefaults, procurementId }: CeaF
               <p className="mt-1 text-xs text-muted-foreground">
                 {live
                   ? "One row per item on the price evaluation. Fill in what the office has now and why more are needed."
-                  : "One row per item to buy, with its estimated cost in MVR."}
+                  : "One row per item to buy, with its cost in MVR."}
               </p>
             </div>
             <div className="text-right">
-              <div className={SECTION_LABEL}>Estimated cost</div>
+              <div className={SECTION_LABEL}>Total cost</div>
               <div className="font-mono text-lg font-semibold tabular-nums">MVR {money(total)}</div>
             </div>
           </div>
@@ -514,7 +515,7 @@ export function CeaForm({ cea, live: liveProp, feDefaults, procurementId }: CeaF
                           name={`items.${i}.cost`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Estimated cost</FormLabel>
+                              <FormLabel>Cost</FormLabel>
                               <FormControl>
                                 <Input {...field} inputMode="decimal" placeholder="MVR" className="text-right font-mono tabular-nums" />
                               </FormControl>

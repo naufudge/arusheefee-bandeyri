@@ -9,6 +9,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import { assetClassOptions, lvaProblem } from "@/lib/asset-classes";
+import { repeatedSapNums, sapNumKey } from "@/lib/asset-creation";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -273,6 +275,7 @@ function SapUpdateDialog({
   const [assetClass, setAssetClass] = useState(sap.assetClass);
   const [nums, setNums] = useState<string[]>(sap.forms.map((f) => f.sapAssetNum ?? ""));
   const filled = nums.every((n) => n.trim() !== "");
+  const repeated = repeatedSapNums(nums);
   const classProblem = lvaProblem(assetClass, sap.originalValue);
   const canSequence = sap.forms.length > 1 && nextInSequence(nums[0] ?? "", 1) !== null;
 
@@ -332,11 +335,18 @@ function SapUpdateDialog({
                     }
                     autoFocus={i === 0}
                     placeholder="e.g. 68247604"
-                    className="h-9 font-mono text-sm"
+                    aria-invalid={repeated.has(sapNumKey(nums[i] ?? "")) || undefined}
+                    className={cn(
+                      "h-9 font-mono text-sm",
+                      repeated.has(sapNumKey(nums[i] ?? "")) && "border-red-500 focus-visible:ring-red-500",
+                    )}
                   />
                 </li>
               ))}
             </ol>
+            {repeated.size > 0 && (
+              <p className="text-xs text-red-600 dark:text-red-400">Each form needs its own SAP asset number.</p>
+            )}
           </div>
         </div>
 
@@ -350,7 +360,7 @@ function SapUpdateDialog({
           </button>
           <button
             type="button"
-            disabled={isPending || !filled || !assetClass || classProblem != null}
+            disabled={isPending || !filled || repeated.size > 0 || !assetClass || classProblem != null}
             onClick={() =>
               onConfirm(
                 assetClass,

@@ -128,7 +128,7 @@ const CeaDetailPage = ({ params }: { params: Promise<{ ceaNum: string }> }) => {
           {r && r.total != null && (
             <div className="md:text-right">
               <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                Estimated cost
+                Total cost
               </div>
               <div className="mt-1 font-mono text-2xl font-semibold tabular-nums">
                 <span className="mr-1.5 text-sm font-normal text-muted-foreground">MVR</span>

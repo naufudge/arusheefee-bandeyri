@@ -152,7 +152,7 @@ export function ceaSignProblem(r: ResolvedCea): string | null {
   if (r.rows.some((row) => row.cost == null)) {
     return r.live
       ? `Choose the vendor${fromPe} so every item has a cost before signing.`
-      : "Every row needs its estimated cost before signing.";
+      : "Every row needs its cost before signing.";
   }
   if (!r.glAccount) return `Set the budget code${fromPe} before signing.`;
   if (r.budgetBalance == null) return `Enter the code balance${fromPe} before signing.`;

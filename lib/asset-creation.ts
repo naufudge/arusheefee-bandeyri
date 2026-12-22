@@ -24,6 +24,20 @@ export type PendingStatus = keyof typeof STAGE_ROLE;
 export const isPendingStatus = (status: string): status is PendingStatus =>
   status in STAGE_ROLE;
 
+/** A SAP asset number as compared for duplicates: trimmed, any case. */
+export const sapNumKey = (num: string) => num.trim().toUpperCase();
+
+/** The SAP asset numbers (as keys) entered more than once; blanks don't count. */
+export function repeatedSapNums(nums: string[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const num of nums) {
+    const key = sapNumKey(num);
+    if (key) (seen.has(key) ? repeated : seen).add(key);
+  }
+  return repeated;
+}
+
 /** "Request for" options, as printed on the form. */
 export const REQUEST_TYPES = [
   { value: "CREATE", label: "Create" },

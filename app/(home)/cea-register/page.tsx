@@ -168,7 +168,7 @@ const CeaRegisterPage = () => {
               label="Value"
               icon={Banknote}
               value={`MVR ${formatNumberWithCommas(stats.value) ?? "0.00"}`}
-              sub="estimated cost"
+              sub="total cost"
             />
           </>
         )}

@@ -11,7 +11,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SignatureRequiredModal } from "@/components/approval/SignatureRequiredModal";
 import { useTRPC } from "@/lib/trpc";
 import { useToast } from "@/hooks/use-toast";
-import { formNumRange, sendProblem } from "@/lib/asset-creation";
+import { formNumRange, repeatedSapNums, sapNumKey, sendProblem } from "@/lib/asset-creation";
 import { assetClassOptions } from "@/lib/asset-classes";
 import { formatNumberWithCommas } from "@/utils/helpers";
 import type { ProcurementSet } from "./types";
@@ -335,6 +335,7 @@ function SapPanel({ sets, procurementId, onDone, onError }: PanelProps) {
     setNums(next);
   };
   const missing = ordered.filter((f) => !nums[f.id]?.trim()).length;
+  const repeated = repeatedSapNums(ordered.map((f) => nums[f.id] ?? ""));
 
   const payload = () => ({
     procurementId,
@@ -371,16 +372,22 @@ function SapPanel({ sets, procurementId, onDone, onError }: PanelProps) {
       note="Enter each form's SAP asset number and confirm the class, then complete them all in one go."
       footer={
         <>
-          {missing > 0 && (
+          {(missing > 0 || repeated.size > 0) && (
             <span className="mr-auto text-xs text-muted-foreground">
-              {missing} SAP {missing === 1 ? "number" : "numbers"} still to enter
+              {missing > 0 && `${missing} SAP ${missing === 1 ? "number" : "numbers"} still to enter`}
+              {missing > 0 && repeated.size > 0 && " · "}
+              {repeated.size > 0 && (
+                <span className="text-red-600 dark:text-red-400">
+                  {repeated.size} {repeated.size === 1 ? "number is" : "numbers are"} entered more than once
+                </span>
+              )}
             </span>
           )}
           <Button type="button" variant="outline" onClick={fillDown} disabled={ordered.length < 2}>
             <ListOrdered className="size-4" />
             Fill the rest in sequence
           </Button>
-          <Button onClick={() => mutation.mutate(payload())} disabled={live.length === 0 || missing > 0 || mutation.isPending}>
+          <Button onClick={() => mutation.mutate(payload())} disabled={live.length === 0 || missing > 0 || repeated.size > 0 || mutation.isPending}>
             <DatabaseZap className="size-4" />
             {mutation.isPending ? "Completing…" : live.length > 0 ? `Complete ${live.length}` : "Complete"}
           </Button>
@@ -406,18 +413,22 @@ function SapPanel({ sets, procurementId, onDone, onError }: PanelProps) {
                 />
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                {s.forms.map((f) => (
-                  <label key={f.id} className="flex items-center gap-2">
-                    <span className="w-28 shrink-0 font-mono text-xs text-muted-foreground">{f.formNum}</span>
-                    <Input
-                      value={nums[f.id] ?? ""}
-                      onChange={(e) => setNums({ ...nums, [f.id]: e.target.value })}
-                      placeholder="SAP asset no."
-                      aria-label={`SAP asset number for form ${f.formNum}`}
-                      className="h-9 font-mono"
-                    />
-                  </label>
-                ))}
+                {s.forms.map((f) => {
+                  const twice = isTicked(s.id) && repeated.has(sapNumKey(nums[f.id] ?? ""));
+                  return (
+                    <label key={f.id} className="flex items-center gap-2">
+                      <span className="w-28 shrink-0 font-mono text-xs text-muted-foreground">{f.formNum}</span>
+                      <Input
+                        value={nums[f.id] ?? ""}
+                        onChange={(e) => setNums({ ...nums, [f.id]: e.target.value })}
+                        placeholder="SAP asset no."
+                        aria-label={`SAP asset number for form ${f.formNum}`}
+                        aria-invalid={twice || undefined}
+                        className={cn("h-9 font-mono", twice && "border-red-500 focus-visible:ring-red-500")}
+                      />
+                    </label>
+                  );
+                })}
               </div>
             </div>
           </SetLine>

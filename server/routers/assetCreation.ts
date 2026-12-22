@@ -24,11 +24,13 @@ import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getAssetCoding } from "../lib/settings";
 import { assertFormPdfAccess, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
+import { caseVariants } from "../lib/search";
 import { addRegisterEntries, lockPoReceived, registerPrefix, REGISTER_CATEGORY_INCOMPLETE } from "../lib/asset-register";
 import {
   STAGE_ROLE,
   isPendingStatus,
   nextFormNums,
+  sapNumKey,
   sendProblem,
   type AcRole,
 } from "@/lib/asset-creation";
@@ -128,21 +130,26 @@ export const assetCreationRouter = router({
         ctx.session.permissions,
       );
 
-      const ac = await ctx.prisma.assetCreation.create({
-        data: {
-          ...fields,
-          glAccountId,
-          procurementId: procurementId ?? null,
-          forms: {
-            create: forms.map((f, position) => ({
-              position,
-              formNum: f.formNum,
-              sapAssetNum: f.sapAssetNum || null,
-            })),
+      const ac = await ctx.prisma.$transaction(async (tx) => {
+        if (fields.requestType === "CREATE") {
+          await assertSapNumsFree(tx, forms.map((f) => ({ formNum: f.formNum, sapAssetNum: f.sapAssetNum ?? "" })));
+        }
+        return tx.assetCreation.create({
+          data: {
+            ...fields,
+            glAccountId,
+            procurementId: procurementId ?? null,
+            forms: {
+              create: forms.map((f, position) => ({
+                position,
+                formNum: f.formNum,
+                sapAssetNum: f.sapAssetNum || null,
+              })),
+            },
           },
-        },
-        select: { id: true },
-      });
+          select: { id: true },
+        });
+      }, TX_OPTIONS);
       return { id: ac.id, formNum: forms[0].formNum };
     }),
 
@@ -159,7 +166,8 @@ export const assetCreationRouter = router({
         select: {
           id: true,
           status: true,
-          forms: { select: { id: true, position: true, formNum: true } },
+          requestType: true,
+          forms: { select: { id: true, position: true, formNum: true, sapAssetNum: true } },
         },
       });
       if (!existing) {
@@ -180,6 +188,20 @@ export const assetCreationRouter = router({
 
       await ctx.prisma.$transaction(async (tx) => {
         const byPosition = new Map(existing.forms.map((f) => [f.position, f]));
+        if (fields.requestType === "CREATE") {
+          // A number the form already had was checked when it was entered.
+          await assertSapNumsFree(
+            tx,
+            forms.map((f, position) => ({
+              formNum: f.formNum,
+              sapAssetNum: f.sapAssetNum ?? "",
+              changed:
+                existing.requestType !== "CREATE" ||
+                sapNumKey(byPosition.get(position)?.sapAssetNum ?? "") !== sapNumKey(f.sapAssetNum ?? ""),
+            })),
+            id,
+          );
+        }
         await tx.assetCreationForm.deleteMany({
           where: { assetCreationId: id, position: { gte: forms.length } },
         });
@@ -660,6 +682,50 @@ async function transition(
 
 // ----- SAP update (one set, or many in one go) -----
 
+type SapEntry = { formNum: string; sapAssetNum: string; changed?: boolean };
+
+/**
+ * A Create form's SAP asset number is one asset's: not entered twice, not on
+ * another set's Create form, nor on a register entry from outside the set.
+ * Only `changed` entries are looked up, so old data can't block an edit. Run
+ * in the write's transaction: the lock queues saves made at the same moment.
+ */
+async function assertSapNumsFree(tx: Prisma.TransactionClient, entries: SapEntry[], exceptSetId?: string) {
+  const given = entries.filter((e) => e.sapAssetNum.trim());
+  const taken = (num: string, where: string) =>
+    new TRPCError({ code: "CONFLICT", message: `SAP asset number ${num} ${where}.` });
+
+  const seen = new Map<string, string>();
+  for (const e of given) {
+    const other = seen.get(sapNumKey(e.sapAssetNum));
+    if (other) throw taken(e.sapAssetNum.trim(), `is entered for both ${other} and ${e.formNum}`);
+    seen.set(sapNumKey(e.sapAssetNum), e.formNum);
+  }
+
+  const nums = given.filter((e) => e.changed !== false).flatMap((e) => caseVariants(e.sapAssetNum.trim()));
+  if (nums.length === 0) return;
+  await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('sap-asset-nums'))`;
+  const form = await tx.assetCreationForm.findFirst({
+    where: {
+      sapAssetNum: { in: nums },
+      assetCreation: { requestType: "CREATE", ...(exceptSetId ? { id: { not: exceptSetId } } : {}) },
+    },
+    select: { formNum: true, sapAssetNum: true },
+  });
+  if (form) throw taken(form.sapAssetNum!, `is already on asset creation form ${form.formNum}`);
+  const asset = await tx.asset.findFirst({
+    where: {
+      SAPassetNum: { in: nums },
+      // The set's own register entries carry its numbers.
+      ...(exceptSetId
+        ? { OR: [{ assetCreationFormId: null }, { assetCreationForm: { assetCreationId: { not: exceptSetId } } }] }
+        : {}),
+    },
+    select: { assetNum: true, SAPassetNum: true },
+  });
+  if (asset) throw taken(asset.SAPassetNum!, `is already on asset ${asset.assetNum} in the register`);
+}
+
 type FormRow = { id: string; formNum: string };
 
 // Why a set's SAP update can't be completed yet, or null.
@@ -697,6 +763,10 @@ async function completeSapUpdate(
   });
   if (signed.count === 0) {
     throw new TRPCError({ code: "CONFLICT", message: "This set has already been signed. Reload to see it." });
+  }
+  // Amend, delete and block forms name an existing asset, so they repeat its number.
+  if (ac.requestType === "CREATE") {
+    await assertSapNumsFree(tx, forms.map((f) => ({ formNum: f.formNum, sapAssetNum: sapNums.get(f.id)! })), ac.id);
   }
   for (const f of forms) {
     await tx.assetCreationForm.update({
