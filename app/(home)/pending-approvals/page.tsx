@@ -31,11 +31,13 @@ import {
   AssetCreationStatusPill,
   GSRStatusPill,
   FiyesStatusPill,
+  NeelanStatusPill,
   PcReconStatusPill,
   PriceEvalStatusPill,
   StatusPill,
 } from "@/components/approval/StatusPill";
 import { returnTitle } from "@/lib/fiyes";
+import { NEELAN_KIND_LABEL, type NeelanKind, type NeelanStatus } from "@/lib/neelan";
 import { periodHref, periodLabel } from "@/lib/recurring-payment";
 import { PVActionBar } from "@/components/approval/PVActionBar";
 import { PCActionBar } from "@/components/approval/PCActionBar";
@@ -93,6 +95,7 @@ const PendingApprovalsPage = () => {
       [pending?.priceEvals.length ?? 0, "price evaluation", "price evaluations"],
       [pending?.assetCreations.length ?? 0, "asset form", "asset forms"],
       [pending?.fiyesReturns.length ?? 0, "Fiyes return", "Fiyes returns"],
+      [pending?.neelanForms.length ?? 0, "neelan form", "neelan forms"],
       [pending?.paymentRequests.length ?? 0, "payment request", "payment requests"],
     ] as const;
     const other = others.reduce((sum, [n]) => sum + n, 0);
@@ -236,6 +239,7 @@ interface PendingTabProps {
         gsrForms: GsrPendingRow[];
         pcRecons: ReconPendingRow[];
         fiyesReturns: FiyesPendingRow[];
+        neelanForms: NeelanPendingRow[];
         paymentRequests: PaymentRequestRow[];
       }
     | undefined;
@@ -266,6 +270,7 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
   const gsrForms = data?.gsrForms ?? [];
   const pcRecons = data?.pcRecons ?? [];
   const fiyesReturns = data?.fiyesReturns ?? [];
+  const neelanForms = data?.neelanForms ?? [];
   const paymentRequests = data?.paymentRequests ?? [];
 
   if (
@@ -276,6 +281,7 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
     gsrForms.length === 0 &&
     pcRecons.length === 0 &&
     fiyesReturns.length === 0 &&
+    neelanForms.length === 0 &&
     paymentRequests.length === 0
   ) {
     return (
@@ -423,6 +429,22 @@ function PendingTab({ data, isLoading, currentUserId }: PendingTabProps) {
           <div className="flex flex-col gap-3">
             {fiyesReturns.map((f) => (
               <FiyesPendingCard key={f.period} ret={f} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {neelanForms.length > 0 && (
+        <section>
+          <header className="mb-3 flex items-baseline justify-between px-1">
+            <h2 className="text-sm font-semibold">Neelan forms</h2>
+            <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+              {neelanForms.length}
+            </span>
+          </header>
+          <div className="flex flex-col gap-3">
+            {neelanForms.map((n) => (
+              <NeelanPendingCard key={n.num} form={n} />
             ))}
           </div>
         </section>
@@ -649,6 +671,49 @@ function FiyesPendingCard({ ret }: { ret: FiyesPendingRow }) {
           <div className="max-w-[160px] truncate text-[10px] uppercase tracking-wider text-muted-foreground">
             {ret.enteredBy ? `by ${ret.enteredBy.name}` : "petty cash"}
           </div>
+        </div>
+      </Link>
+      <Link
+        href={href}
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-md bg-foreground px-3 text-xs font-medium text-background transition hover:bg-foreground/90 md:self-auto"
+      >
+        <Eye className="size-3.5" />
+        Review &amp; sign
+      </Link>
+    </div>
+  );
+}
+
+// ----- Neelan form pending row -----
+
+type NeelanPendingRow = {
+  num: string;
+  kind: NeelanKind;
+  status: NeelanStatus;
+  updatedAt: string | Date;
+  preparedBy: { name: string } | null;
+  itemCount: number;
+};
+
+// Checking and the last signature happen on the form's page, beside its photos.
+function NeelanPendingCard({ form }: { form: NeelanPendingRow }) {
+  const href = `/neelan/${encodeURIComponent(form.num)}`;
+  const since = formatDistanceToNow(new Date(form.updatedAt), { addSuffix: true });
+  return (
+    <div className="group flex min-w-0 flex-col gap-3 rounded-md border bg-card p-5 transition-shadow hover:shadow-sm md:flex-row md:items-center md:gap-6">
+      <Link href={href} className="flex min-w-0 flex-1 items-center gap-6">
+        <div className="w-[110px] shrink-0 truncate font-mono text-sm font-medium tracking-tight">{form.num}</div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm">
+            {NEELAN_KIND_LABEL[form.kind]} · {form.itemCount} {form.itemCount === 1 ? "asset" : "assets"}
+          </span>
+          <span className="mt-1 flex min-w-0 items-center gap-2">
+            <NeelanStatusPill status={form.status} />
+            <span className="truncate text-[11px] text-muted-foreground">Waiting {since}</span>
+          </span>
+        </div>
+        <div className="hidden max-w-[160px] truncate text-right text-[10px] uppercase tracking-wider text-muted-foreground md:block">
+          {form.preparedBy ? `by ${form.preparedBy.name}` : ""}
         </div>
       </Link>
       <Link
@@ -1070,6 +1135,7 @@ type HistoryRow = {
   gsrForm?: { id: string; gsrFormNum: string; section: string } | null;
   pcReconciliation?: { id: string; reportNum: string; periodText: string } | null;
   fiyesReturn?: { id: string; period: string; kind: "MONTHLY" | "YEARLY"; year: number; month: number | null } | null;
+  neelanForm?: { id: string; num: string; kind: NeelanKind } | null;
   procurement?: { id: string; title: string; poNum: string | null } | null;
   recurringPaymentPeriod?: {
     id: string;
@@ -1189,7 +1255,14 @@ function HistoryRow({ event }: { event: HistoryRow }) {
                         ),
                         kindBadge: "RP" as const,
                       }
-                    : null;
+                    : event.neelanForm
+                      ? {
+                          label: event.neelanForm.num,
+                          sub: `${NEELAN_KIND_LABEL[event.neelanForm.kind]} form`,
+                          href: `/neelan/${encodeURIComponent(event.neelanForm.num)}`,
+                          kindBadge: "NL" as const,
+                        }
+                      : null;
 
   const roleSuffix = event.pettyCashRole
     ? ` · ${PC_ROLE_LABEL[event.pettyCashRole] ?? event.pettyCashRole}`

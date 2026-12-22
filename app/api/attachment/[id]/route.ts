@@ -54,6 +54,7 @@ export async function GET(
     const headers = downloadHeaders(
       attachment.mimeType ?? stream.contentType,
       attachment.originalName ?? attachment.sharepointFileName,
+      attachment.reference_type,
     );
     if (stream.contentLength) headers.set("Content-Length", stream.contentLength);
     return new Response(stream.body, { headers });

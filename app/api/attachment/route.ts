@@ -10,6 +10,7 @@ import {
   STRICT_FILE_MAX_BYTES,
   StageFileRefusal,
   checkAttachmentAccess,
+  isImageOnlyType,
   isStageFileType,
   isStrictFileType,
   sniffFileType,
@@ -83,6 +84,9 @@ export async function POST(request: NextRequest) {
     const sniffed = sniffFileType(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16)));
     if (!sniffed) {
       return NextResponse.json({ error: "Upload a PDF, PNG or JPEG file." }, { status: 415 });
+    }
+    if (isImageOnlyType(referenceType) && sniffed === "application/pdf") {
+      return NextResponse.json({ error: "Upload a PNG or JPEG photo." }, { status: 415 });
     }
     mimeType = sniffed;
   }

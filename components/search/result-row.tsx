@@ -7,6 +7,7 @@ import {
   ClipboardList,
   FileSpreadsheet,
   FileStack,
+  Gavel,
   Landmark,
   Package,
   Repeat,
@@ -19,6 +20,7 @@ import {
   CeaStatusPill,
   FiyesStatusPill,
   GSRStatusPill,
+  NeelanStatusPill,
   PcReconStatusPill,
   PettyCashStatusPill,
   PriceEvalStatusPill,
@@ -39,6 +41,7 @@ export const MODULE_ICON: Record<SearchModule, React.ComponentType<{ className?:
   priceeval: Scale,
   assetcreation: FileStack,
   asset: Package,
+  neelan: Gavel,
   procurement: ShoppingBag,
   recurringPayment: Repeat,
   salary: Banknote,
@@ -130,6 +133,8 @@ function HitPill({ group, index }: { group: SearchGroup; index: number }) {
       return <CeaStatusPill status={group.items[index].status} />;
     case "fiyes":
       return <FiyesStatusPill status={group.items[index].status} />;
+    case "neelan":
+      return <NeelanStatusPill status={group.items[index].status} />;
     case "stock": {
       const h = group.items[index];
       return <StockStatusPill quantity={h.quantity} reorderLevel={h.reorderLevel} />;

@@ -50,7 +50,8 @@ const baseInclude = {
     orderBy: { position: "asc" },
     include: {
       // Register entries made from the form once the set was completed.
-      assets: { select: { id: true, assetNum: true }, orderBy: { assetNum: "asc" } },
+      // Disposed entries stay listed, marked by isDeleted.
+      assets: { select: { id: true, assetNum: true, isDeleted: true }, orderBy: { assetNum: "asc" } },
     },
   },
   // With the receipt: a Create set's register entries wait for it.

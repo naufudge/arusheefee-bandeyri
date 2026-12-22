@@ -6,6 +6,7 @@ import type {
   PriceEvalStatus,
   AssetCreationStatus,
   CeaStatus,
+  NeelanStatus,
   FiyesStatus,
 } from "@prisma/client";
 
@@ -302,6 +303,38 @@ const CEA_STATUS_STYLE: Record<CeaStatus, { label: string; classes: string; dot:
 
 export function CeaStatusPill({ status, className }: { status: CeaStatus; className?: string }) {
   const style = CEA_STATUS_STYLE[status];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-[0.06em] ${style.classes} ${className ?? ""}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+      {style.label}
+    </span>
+  );
+}
+
+const AMBER_PILL = "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300";
+
+const NEELAN_STATUS_STYLE: Record<NeelanStatus, { label: string; classes: string; dot: string }> = {
+  DRAFT: { label: "Draft", classes: "bg-muted text-muted-foreground", dot: "bg-muted-foreground/60" },
+  PENDING_CHECK: { label: "Awaiting check", classes: AMBER_PILL, dot: "bg-amber-500" },
+  // Checked; printed for the FE, whose signed copy is uploaded next.
+  PENDING_FE: { label: "Awaiting FE approval", classes: AMBER_PILL, dot: "bg-amber-500" },
+  PENDING_SEND: { label: "Awaiting sign-off", classes: AMBER_PILL, dot: "bg-amber-500" },
+  SENT: {
+    label: "Sent for neelan",
+    classes: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300",
+    dot: "bg-sky-500",
+  },
+  COMPLETED: {
+    label: "Completed",
+    classes: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300",
+    dot: "bg-emerald-500",
+  },
+};
+
+export function NeelanStatusPill({ status, className }: { status: NeelanStatus; className?: string }) {
+  const style = NEELAN_STATUS_STYLE[status];
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-[0.06em] ${style.classes} ${className ?? ""}`}

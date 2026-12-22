@@ -6,13 +6,16 @@ import {
   CEA_FE_KEYS,
   GST_RATE_KEY,
   OFFICE_STAMP_KEY,
+  PARENT_MINISTRY_KEYS,
   SALARY_GL_CODES_KEY,
   getAssetCoding,
   getCeaFe,
   getGstRate,
   getOfficeStamp,
+  getParentMinistry,
   getSalaryGlCodes,
   type CeaFe,
+  type ParentMinistry,
 } from "../lib/settings";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { glCodeSchema } from "../schemas/glAccount.schema";
@@ -100,6 +103,31 @@ export const settingsRouter = router({
         ),
       );
       return getCeaFe(ctx.prisma);
+    }),
+
+  // The parent ministry printed in form headings (NL01). Forms copy it, so
+  // any signed-in user may read it.
+  parentMinistry: protectedProcedure.query(async ({ ctx }) => getParentMinistry(ctx.prisma)),
+
+  setParentMinistry: permissionProcedure("settings:manage")
+    .input(
+      z.object({
+        nameEn: z.string().trim().max(300),
+        nameDv: z.string().trim().max(300),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const fields = Object.keys(PARENT_MINISTRY_KEYS) as (keyof ParentMinistry)[];
+      await ctx.prisma.$transaction(
+        fields.map((field) =>
+          ctx.prisma.appSetting.upsert({
+            where: { key: PARENT_MINISTRY_KEYS[field] },
+            create: { key: PARENT_MINISTRY_KEYS[field], value: input[field] },
+            update: { value: input[field] },
+          }),
+        ),
+      );
+      return getParentMinistry(ctx.prisma);
     }),
 
   // The office stamp is only handed out to settings managers here; CEA PDFs

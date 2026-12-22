@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { buildFaRegisterWorkbook } from "@/lib/assetWorkbook";
 import { assetClassByCode } from "@/lib/asset-classes";
+import { ACTIVE_ASSET } from "@/lib/assets";
 
 export async function GET(request: NextRequest) {
   const session = await auth();
@@ -21,15 +22,17 @@ export async function GET(request: NextRequest) {
   const isYear = /^\d{4}$/.test(yearParam);
 
   try {
+    // Assets removed from the register (completed neelan) are left out.
     const where =
       isYear && yearParam !== "all"
         ? {
+            ...ACTIVE_ASSET,
             date: {
               gte: new Date(Date.UTC(Number(yearParam), 0, 1)),
               lt: new Date(Date.UTC(Number(yearParam) + 1, 0, 1)),
             },
           }
-        : {};
+        : ACTIVE_ASSET;
 
     const rows = await prisma.asset.findMany({
       where,

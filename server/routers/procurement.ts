@@ -34,6 +34,7 @@ import { deleteFile } from "@/lib/sharepoint";
 import { createForGsrSchema } from "../schemas/procurement.schema";
 import { computeComparison, ratesByPosition } from "@/lib/price-eval";
 import { formNumRange } from "@/lib/asset-creation";
+import { ACTIVE_ASSET } from "@/lib/assets";
 import { peSource, resolveCea } from "@/lib/cea";
 import { pvTotal } from "@/utils/currency";
 
@@ -115,8 +116,17 @@ const docsInclude = {
     },
     orderBy: { date: "asc" },
   },
+  // Disposed assets stay listed (the purchase's history), marked by isDeleted.
   assets: {
-    select: { id: true, assetNum: true, assetName: true, presentLocation: true, price: true, assetCreationFormId: true },
+    select: {
+      id: true,
+      assetNum: true,
+      assetName: true,
+      presentLocation: true,
+      price: true,
+      assetCreationFormId: true,
+      isDeleted: true,
+    },
     orderBy: { assetNum: "asc" },
   },
   assetCreations: {
@@ -786,7 +796,7 @@ export const procurementRouter = router({
         }
         case "asset": {
           const rows = await ctx.prisma.asset.findMany({
-            where,
+            where: { ...where, ...ACTIVE_ASSET },
             select: { id: true, assetNum: true, assetName: true },
             orderBy: { assetNum: "asc" },
           });
@@ -811,6 +821,12 @@ export const procurementRouter = router({
         });
       }
       await assertProcurementSlot(ctx.prisma, input.procurementId, input.type);
+      if (input.type === "asset") {
+        const asset = await ctx.prisma.asset.findUnique({ where: { id: input.docId }, select: { isDeleted: true } });
+        if (asset?.isDeleted) {
+          throw new TRPCError({ code: "CONFLICT", message: `${doc.label} has been removed from the register.` });
+        }
+      }
       if (input.type === "gsr") {
         const gsr = await ctx.prisma.gSRForm.findUnique({ where: { id: input.docId }, select: { stockPurpose: true } });
         await assertGsrFitsProcurement(ctx.prisma, input.procurementId, gsr?.stockPurpose ?? "NONE");

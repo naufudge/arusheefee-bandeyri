@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Banknote, FileStack, Landmark, Percent, Stamp, Trash2, Upload } from "lucide-react";
+import { Banknote, Building2, FileStack, Landmark, Percent, Stamp, Trash2, Upload } from "lucide-react";
 import { SalaryGlCodesEditor } from "@/components/salary/SalaryGlCodesEditor";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
@@ -111,6 +111,7 @@ const GeneralSettingsPage = () => {
         </div>
       </section>
 
+      <ParentMinistryCard />
       <AssetCodingCard />
       <CeaSettingsCard />
 
@@ -225,6 +226,93 @@ function AssetCodingCard() {
   );
 }
 
+const MINISTRY_FIELDS = [
+  { key: "nameEn", label: "Name", dv: false },
+  { key: "nameDv", label: "Name (Dhivehi)", dv: true },
+] as const;
+
+type MinistryValues = { nameEn: string; nameDv: string };
+
+// The ministry the office comes under, printed in form headings (NL01).
+function ParentMinistryCard() {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const { data: saved, isLoading } = useQuery(trpc.settings.parentMinistry.queryOptions());
+  const [draft, setDraft] = useState<MinistryValues | null>(null);
+  const values = draft ?? saved ?? null;
+  const changed = values != null && saved != null && MINISTRY_FIELDS.some((f) => values[f.key].trim() !== saved[f.key]);
+
+  const saveMutation = useMutation(
+    trpc.settings.setParentMinistry.mutationOptions({
+      onSuccess: () => {
+        toast({ title: "Parent ministry updated", description: "Draft forms pick up the new name when next saved." });
+        setDraft(null);
+        queryClient.invalidateQueries({ queryKey: trpc.settings.parentMinistry.queryKey() });
+      },
+      onError: (err) => toast({ title: "Could not save", description: err.message }),
+    }),
+  );
+
+  return (
+    <section className="mt-6 max-w-2xl rounded-md border bg-card">
+      <header className="flex items-center gap-2 border-b px-5 py-3">
+        <Building2 className="size-4 text-muted-foreground" />
+        <h2 className="text-sm font-semibold">Parent ministry</h2>
+      </header>
+      <div className="space-y-4 px-5 py-5">
+        <p className="text-sm text-muted-foreground">
+          Printed in the heading of the Ministry of Finance forms, such as the NL01 neelan form. Forms
+          already sent keep the name they were sent with.
+        </p>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (values && changed) {
+              saveMutation.mutate({ nameEn: values.nameEn.trim(), nameDv: values.nameDv.trim() });
+            }
+          }}
+        >
+          <div className="grid gap-4">
+            {MINISTRY_FIELDS.map((f) => (
+              <div key={f.key} className="grid gap-1.5">
+                <label
+                  htmlFor={`ministry-${f.key}`}
+                  className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground"
+                >
+                  {f.label}
+                </label>
+                {isLoading || !values ? (
+                  <Skeleton className="h-10 w-full" />
+                ) : (
+                  <Input
+                    id={`ministry-${f.key}`}
+                    value={values[f.key]}
+                    onChange={(e) => setDraft({ ...values, [f.key]: e.target.value })}
+                    dir={f.dv ? "rtl" : undefined}
+                    lang={f.dv ? "dv" : undefined}
+                    maxLength={300}
+                    placeholder={f.dv ? "މިނިސްޓްރީ" : "Ministry of …"}
+                    className={f.dv ? "h-10 font-faruma text-[15px]" : "h-10 text-sm"}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+          <button
+            type="submit"
+            disabled={!changed || saveMutation.isPending}
+            className="inline-flex h-10 items-center rounded-md bg-foreground px-5 text-sm font-medium text-background transition hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {saveMutation.isPending ? "Saving…" : "Save"}
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}
+
 const FE_FIELDS = [
   { key: "nameEn", label: "Name", dv: false },
   { key: "nameDv", label: "Name (Dhivehi)", dv: true },
@@ -293,13 +381,13 @@ function CeaSettingsCard() {
     <section className="mt-6 max-w-2xl rounded-md border bg-card">
       <header className="flex items-center gap-2 border-b px-5 py-3">
         <Landmark className="size-4 text-muted-foreground" />
-        <h2 className="text-sm font-semibold">Capital expenditure authorization</h2>
+        <h2 className="text-sm font-semibold">Financial Executive &amp; office stamp</h2>
       </header>
       <div className="space-y-6 px-5 py-5">
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            The Financial Executive who signs CEA printouts. New forms start with these details;
-            each form can change its own.
+            The Financial Executive who signs CEA and NL01 (neelan) printouts. New forms start
+            with these details; each form can change its own.
           </p>
           <form
             className="space-y-4"
@@ -356,8 +444,9 @@ function CeaSettingsCard() {
               Office stamp
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              Printed in the middle of the sign-off once a CEA form is signed. A PNG with a
-              transparent background looks best; up to 1 MB.
+              Printed in the middle of the sign-off once a CEA form is signed, and under
+              &ldquo;Sent for neelan by&rdquo; once an NL01 form is sent. A PNG with a transparent
+              background looks best; up to 1 MB.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4">

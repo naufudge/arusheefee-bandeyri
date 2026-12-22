@@ -3,14 +3,16 @@
 import React, { use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, AlertCircle } from "lucide-react";
+import { ChevronLeft, AlertCircle, Images } from "lucide-react";
 import AssetForm from "@/components/asset/AssetForm";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import { useTRPC } from "@/lib/trpc";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AssetPhotos } from "@/components/asset/AssetPhotos";
+import { neelanPhotosLocked } from "@/lib/neelan";
 
 const AssetEditPage = ({
   params,
@@ -21,6 +23,7 @@ const AssetEditPage = ({
   const assetNum = decodeURIComponent(raw);
   const router = useRouter();
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const hasAccess = useHasPermission(PERMISSIONS.ASSET_UPDATE);
 
   const {
@@ -83,7 +86,33 @@ const AssetEditPage = ({
             <Skeleton className="h-[280px] w-full rounded-md" />
           </div>
         ) : asset ? (
-          <AssetForm asset={asset} />
+          <div className="space-y-6">
+            <AssetForm asset={asset} />
+            {/* Photos save on their own, not with the form. */}
+            <section className="rounded-md border bg-card">
+              <header className="flex items-center gap-2 border-b px-4 py-3 sm:px-5">
+                <Images className="size-4 text-muted-foreground" />
+                <h2 className="text-sm font-semibold">Photos</h2>
+                <span className="ml-auto text-[11px] text-muted-foreground">Saved as soon as they&apos;re added</span>
+              </header>
+              <div className="p-4 sm:px-5">
+                <AssetPhotos
+                  assetId={asset.id}
+                  assetNum={asset.assetNum}
+                  photos={asset.photos}
+                  canEdit
+                  lockedReason={
+                    asset.neelan && neelanPhotosLocked(asset.neelan.status)
+                      ? "Its neelan form has been sent, so the photos are kept as they are."
+                      : undefined
+                  }
+                  onChange={() =>
+                    queryClient.invalidateQueries({ queryKey: trpc.asset.getByNum.queryKey({ assetNum }) })
+                  }
+                />
+              </div>
+            </section>
+          </div>
         ) : (
           <div className="rounded-md border bg-card p-12 text-center">
             <AlertCircle className="mx-auto size-10 text-muted-foreground/60" />

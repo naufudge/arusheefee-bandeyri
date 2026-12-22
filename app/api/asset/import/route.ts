@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { parseAssetWorkbook } from "@/lib/assetWorkbook";
+import { ASSET_PHOTO_FILE_TYPE } from "@/lib/assets";
 
 type ValidEntry = {
   num: string;
@@ -30,6 +31,8 @@ type CommitResult = {
   // Breakdown of `skipped` so the UI can explain it.
   skippedExisting: number;
   skippedInFileDuplicate: number;
+  // Removed from the register or on a neelan form: never replaced.
+  skippedLocked: number;
   failed: { num: string; sheet: string; error: string }[];
 };
 
@@ -91,10 +94,12 @@ export async function POST(request: NextRequest) {
     uniqueNums.length > 0
       ? await prisma.asset.findMany({
           where: { assetNum: { in: uniqueNums } },
-          select: { assetNum: true },
+          select: { assetNum: true, isDeleted: true, neelanItem: { select: { id: true } } },
         })
       : [];
   const existingSet = new Set(existing.map((a) => a.assetNum));
+  // A disposed asset can't come back, and one on a neelan form is that form's.
+  const lockedSet = new Set(existing.filter((a) => a.isDeleted || a.neelanItem).map((a) => a.assetNum));
 
   const valid: ValidEntry[] = parsed.entries.map((e) => ({
     num: e.num,
@@ -167,6 +172,7 @@ export async function POST(request: NextRequest) {
     skipped: 0,
     skippedExisting: 0,
     skippedInFileDuplicate: 0,
+    skippedLocked: 0,
     failed: [],
   };
 
@@ -189,11 +195,31 @@ export async function POST(request: NextRequest) {
       result.skippedExisting++;
       continue;
     }
+    if (lockedSet.has(entry.num)) {
+      result.skipped++;
+      result.skippedLocked++;
+      continue;
+    }
 
     try {
       await prisma.$transaction(async (tx) => {
         if (exists) {
+          // Guarded: it may have joined a neelan form or been disposed since.
+          const old = await tx.asset.findUnique({
+            where: { assetNum: entry.num },
+            select: { id: true, isDeleted: true, neelanItem: { select: { id: true } } },
+          });
+          if (old?.isDeleted || old?.neelanItem) throw new Error("It's on a neelan form or removed from the register.");
           await tx.asset.delete({ where: { assetNum: entry.num } });
+          const created = await tx.asset.create({ data: entry.data });
+          // Its photos follow it to the new row.
+          if (old) {
+            await tx.attachment.updateMany({
+              where: { reference_type: ASSET_PHOTO_FILE_TYPE, reference_id: old.id },
+              data: { reference_id: created.id },
+            });
+          }
+          return;
         }
         await tx.asset.create({ data: entry.data });
       });

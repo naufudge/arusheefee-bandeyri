@@ -17,6 +17,8 @@ import {
   Ban,
   FileCheck2,
   FileX2,
+  Gavel,
+  Archive,
 } from "lucide-react";
 import type { ApprovalEventKind } from "@prisma/client";
 
@@ -76,6 +78,16 @@ export const KIND_LABEL: Record<ApprovalEventKind, string> = {
   BANDEYRI_GSR_REMOVED: "Bandeyri GSR approval removed",
   PAYMENT_REQUESTED: "Sent for payment",
   PAYMENT_REQUEST_WITHDRAWN: "Payment request withdrawn",
+  NEELAN_SENT_FOR_CHECK: "Prepared & sent for checking",
+  NEELAN_CALLED_BACK: "Called back to draft",
+  NEELAN_CHECKED: "Checked",
+  NEELAN_FE_APPROVED: "FE-signed copy uploaded · FE approved",
+  NEELAN_FE_COPY_REMOVED: "FE-signed copy removed",
+  NEELAN_RETURNED: "Returned to draft",
+  NEELAN_REJECTED: "Rejected",
+  NEELAN_SENT: "Sent for neelan",
+  NEELAN_COMPLETED: "Completed · assets removed from the register",
+  NEELAN_LOT_NUMBER_SET: "Lot number changed",
 };
 
 export const KIND_ICON: Record<
@@ -132,6 +144,16 @@ export const KIND_ICON: Record<
   BANDEYRI_GSR_REMOVED: FileX2,
   PAYMENT_REQUESTED: Send,
   PAYMENT_REQUEST_WITHDRAWN: Undo2,
+  NEELAN_SENT_FOR_CHECK: Send,
+  NEELAN_CALLED_BACK: Undo2,
+  NEELAN_CHECKED: CheckCircle2,
+  NEELAN_FE_APPROVED: FileCheck2,
+  NEELAN_FE_COPY_REMOVED: FileX2,
+  NEELAN_RETURNED: Undo2,
+  NEELAN_REJECTED: XCircle,
+  NEELAN_SENT: Gavel,
+  NEELAN_COMPLETED: Archive,
+  NEELAN_LOT_NUMBER_SET: Hash,
 };
 
 export const KIND_TONE: Record<
@@ -388,6 +410,56 @@ export const KIND_TONE: Record<
     bg: "bg-amber-50 dark:bg-amber-900/20",
     ring: "ring-amber-200 dark:ring-amber-800/60",
     icon: "text-amber-600 dark:text-amber-400",
+  },
+  NEELAN_SENT_FOR_CHECK: {
+    bg: "bg-blue-50 dark:bg-blue-900/20",
+    ring: "ring-blue-200 dark:ring-blue-800/60",
+    icon: "text-blue-600 dark:text-blue-400",
+  },
+  NEELAN_CALLED_BACK: {
+    bg: "bg-muted",
+    ring: "ring-border",
+    icon: "text-muted-foreground",
+  },
+  NEELAN_CHECKED: {
+    bg: "bg-emerald-50 dark:bg-emerald-900/20",
+    ring: "ring-emerald-200 dark:ring-emerald-800/60",
+    icon: "text-emerald-600 dark:text-emerald-400",
+  },
+  NEELAN_FE_APPROVED: {
+    bg: "bg-emerald-50 dark:bg-emerald-900/20",
+    ring: "ring-emerald-200 dark:ring-emerald-800/60",
+    icon: "text-emerald-600 dark:text-emerald-400",
+  },
+  NEELAN_FE_COPY_REMOVED: {
+    bg: "bg-amber-50 dark:bg-amber-900/20",
+    ring: "ring-amber-200 dark:ring-amber-800/60",
+    icon: "text-amber-600 dark:text-amber-400",
+  },
+  NEELAN_RETURNED: {
+    bg: "bg-amber-50 dark:bg-amber-900/20",
+    ring: "ring-amber-200 dark:ring-amber-800/60",
+    icon: "text-amber-600 dark:text-amber-400",
+  },
+  NEELAN_REJECTED: {
+    bg: "bg-red-50 dark:bg-red-900/20",
+    ring: "ring-red-200 dark:ring-red-800/60",
+    icon: "text-red-600 dark:text-red-400",
+  },
+  NEELAN_SENT: {
+    bg: "bg-emerald-50 dark:bg-emerald-900/20",
+    ring: "ring-emerald-200 dark:ring-emerald-800/60",
+    icon: "text-emerald-600 dark:text-emerald-400",
+  },
+  NEELAN_COMPLETED: {
+    bg: "bg-emerald-50 dark:bg-emerald-900/20",
+    ring: "ring-emerald-200 dark:ring-emerald-800/60",
+    icon: "text-emerald-600 dark:text-emerald-400",
+  },
+  NEELAN_LOT_NUMBER_SET: {
+    bg: "bg-muted",
+    ring: "ring-border",
+    icon: "text-muted-foreground",
   },
 };
 

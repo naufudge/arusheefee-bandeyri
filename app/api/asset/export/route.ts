@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { buildAssetWorkbook } from "@/lib/assetWorkbook";
+import { ACTIVE_ASSET } from "@/lib/assets";
 
 export async function GET() {
   const session = await auth();
@@ -14,7 +15,9 @@ export async function GET() {
   }
 
   try {
+    // Assets removed from the register (completed neelan) are left out.
     const assets = await prisma.asset.findMany({
+      where: ACTIVE_ASSET,
       orderBy: [{ assetType: "asc" }, { assetNum: "asc" }],
     });
 

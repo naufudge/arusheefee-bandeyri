@@ -38,6 +38,9 @@ const HISTORY_KINDS = [
   "FIYES_REJECTED",
   "PO_RECEIVED",
   "PAYMENT_REQUEST_CLOSED",
+  "NEELAN_CHECKED",
+  "NEELAN_SENT",
+  "NEELAN_REJECTED",
 ] as const;
 
 // "Currently waiting on this user at the current stage" — strict reading
@@ -119,6 +122,17 @@ function pendingPcReconWhere(userId: string) {
 // Fiyes returns awaiting this user's approval.
 function pendingFiyesWhere(userId: string) {
   return { status: "PENDING_APPROVAL" as const, approvedById: userId };
+}
+
+// Neelan forms awaiting this user's check or last signature. The FE step is
+// an upload, not a signature, so it isn't anyone's pending approval.
+function pendingNeelanWhere(userId: string) {
+  return {
+    OR: [
+      { status: "PENDING_CHECK" as const, checkedById: userId },
+      { status: "PENDING_SEND" as const, sentById: userId },
+    ],
+  };
 }
 
 // Which of the five back-relations on PettyCashStaff is set tells us the
@@ -260,6 +274,7 @@ export const approvalsRouter = router({
       ctx.prisma.gSRForm.count({ where: pendingGsrWhere(userId) }),
       ctx.prisma.pcReconciliation.count({ where: pendingPcReconWhere(userId) }),
       ctx.prisma.fiyesReturn.count({ where: pendingFiyesWhere(userId) }),
+      ctx.prisma.neelanForm.count({ where: pendingNeelanWhere(userId) }),
       // Payment requests go to everyone who can raise a PV, not one assignee.
       hasPermission(ctx.session, "pv:create")
         ? ctx.prisma.procurement.count({ where: openPaymentRequestWhere })
@@ -275,7 +290,7 @@ export const approvalsRouter = router({
   pending: protectedProcedure.query(async ({ ctx }) => {
     const userId = ctx.session.user.id;
 
-    const [pvs, pcRows, peRows, acRows, gsrRows, reconRows, fiyesRows] = await Promise.all([
+    const [pvs, pcRows, peRows, acRows, gsrRows, reconRows, fiyesRows, neelanRows] = await Promise.all([
       ctx.prisma.pV.findMany({
         where: pendingPvWhere(userId),
         include: {
@@ -338,7 +353,21 @@ export const approvalsRouter = router({
         },
         orderBy: { updatedAt: "asc" },
       }),
+      ctx.prisma.neelanForm.findMany({
+        where: pendingNeelanWhere(userId),
+        select: {
+          num: true,
+          kind: true,
+          status: true,
+          updatedAt: true,
+          preparedBy: { select: { id: true, name: true, designation: true } },
+          items: { select: { assetId: true } },
+        },
+        orderBy: { updatedAt: "asc" },
+      }),
     ]);
+
+    const neelanForms = neelanRows.map(({ items, ...n }) => ({ ...n, itemCount: items.length }));
 
     const fiyesReturns = fiyesRows.map((f) => ({
       period: f.period,
@@ -453,7 +482,7 @@ export const approvalsRouter = router({
       ? await pendingPaymentRequests(ctx.prisma)
       : [];
 
-    return { pvs, pcRoles, priceEvals, assetCreations, gsrForms, pcRecons, fiyesReturns, paymentRequests };
+    return { pvs, pcRoles, priceEvals, assetCreations, gsrForms, pcRecons, fiyesReturns, neelanForms, paymentRequests };
   }),
 
   // Reverse-chronological list of approve/reject events authored by
@@ -515,6 +544,9 @@ export const approvalsRouter = router({
           },
           procurement: {
             select: { id: true, title: true, poNum: true },
+          },
+          neelanForm: {
+            select: { id: true, num: true, kind: true, status: true },
           },
           recurringPaymentPeriod: {
             select: {

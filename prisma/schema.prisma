@@ -100,6 +100,14 @@ model Staff {
   // Salary entries this staff member recorded
   createdSalaryEntries SalaryEntry[] @relation("SalaryCreatedBy")
 
+  // Neelan (NL01) form signatories
+  createdNeelanForms   NeelanForm[] @relation("NeelanCreatedBy")
+  preparedNeelanForms  NeelanForm[] @relation("NeelanPreparedBy")
+  checkedNeelanForms   NeelanForm[] @relation("NeelanCheckedBy")
+  sentNeelanForms      NeelanForm[] @relation("NeelanSentBy")
+  completedNeelanForms NeelanForm[] @relation("NeelanCompletedBy")
+  rejectedNeelanForms  NeelanForm[] @relation("NeelanRejectedBy")
+
   // Approval timeline: every event this staff member triggered
   // (sent/verified/authorised/rejected) across PVs and petty cash.
   approvalEvents ApprovalEvent[] @relation("ApprovalActor")
@@ -825,9 +833,17 @@ model Asset {
   assetCreationFormId String?
   assetCreationForm   AssetCreationForm? @relation(fields: [assetCreationFormId], references: [id], onDelete: SetNull)
 
+  // Set when its neelan form is completed: the asset has left the office and
+  // is hidden from the register, exports, search and pickers (ACTIVE_ASSET).
+  isDeleted Boolean @default(false)
+
+  // The neelan form it's on, if any (one at a time).
+  neelanItem NeelanItem?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([isDeleted])
   @@index([assetType])
   @@index([category])
   @@index([subcategory])
@@ -1003,6 +1019,85 @@ model CeaItem {
 
   @@unique([ceaId, position])
   @@map("cea_items")
+}
+
+// ----- Neelan / disposal (Ministry of Finance form NL01) -----
+// Assets sent for neelan (auction) or disposal through the MoF neelan portal.
+// Prepared by and Checked by sign in the app; the FE signs the printout and
+// its signed copy (attachment `neelan_fe_signed`) moves the form on; Sent for
+// neelan by signs last (office stamp). Marking it completed, after the
+// auction or disposal, sets its assets' isDeleted.
+model NeelanForm {
+  id        String       @id @default(cuid())
+  num       String       @unique // "NL-2026-1"
+  kind      NeelanKind
+  lotNumber String?
+  status    NeelanStatus @default(DRAFT)
+
+  // Heading values, copied from settings while a draft and frozen once sent.
+  ministryDv   String @default("")
+  businessArea String @default("")
+
+  // Financial Executive, prefilled from Settings → General; signs on paper.
+  feNameEn        String?
+  feNameDv        String?
+  feDesignationEn String?
+  feDesignationDv String?
+
+  createdById  String
+  createdBy    Staff   @relation("NeelanCreatedBy", fields: [createdById], references: [id])
+  preparedById String
+  preparedBy   Staff   @relation("NeelanPreparedBy", fields: [preparedById], references: [id])
+  checkedById  String?
+  checkedBy    Staff?  @relation("NeelanCheckedBy", fields: [checkedById], references: [id])
+  sentById     String?
+  sentBy       Staff?  @relation("NeelanSentBy", fields: [sentById], references: [id])
+
+  submittedAt   DateTime? // prepared by signed
+  checkedAt     DateTime?
+  feApprovedAt  DateTime? // first FE-signed copy uploaded
+  sentAt        DateTime? // sent for neelan by signed
+  completedAt   DateTime?
+  completedById String?
+  completedBy   Staff?    @relation("NeelanCompletedBy", fields: [completedById], references: [id])
+
+  rejectedAt       DateTime?
+  rejectedById     String?
+  rejectedBy       Staff?    @relation("NeelanRejectedBy", fields: [rejectedById], references: [id])
+  rejectionComment String?
+
+  items          NeelanItem[]
+  approvalEvents ApprovalEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@map("neelan_forms")
+}
+
+// One asset on a form. The asset can be on one form only (assetId unique).
+// The printed columns are copied from the asset while the form is a draft and
+// frozen once it's sent.
+model NeelanItem {
+  id        String     @id @default(cuid())
+  formId    String
+  form      NeelanForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+  assetId   String     @unique
+  asset     Asset      @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  sortOrder Int
+
+  nameDv String // the item's Dhivehi name
+  reason String // Dhivehi
+
+  inventoryNo String
+  sapNo       String
+  assetCode   String
+  value       Float?
+  usageDv     String
+
+  @@index([formId])
+  @@map("neelan_items")
 }
 
 // ----- Procurement -----
@@ -1217,7 +1312,7 @@ model FiyesPayable {
 // amount charged to each GL account. Recorded without an approval workflow;
 // listed in the PV register export and counted in Analytics.
 model SalaryEntry {
-  id String @id @default(cuid())
+  id       String   @id @default(cuid())
   // "2026-12": always the month of `date`, derived on the server. One entry
   // per month.
   period   String   @unique
@@ -1326,6 +1421,20 @@ enum AssetCreationStatus {
 
 // SIGNED: the requester signed in the app. COMPLETED: the final copy, signed
 // on paper by the Financial Executive, is uploaded (cea_signed attachments).
+enum NeelanKind {
+  NEELAN
+  DISPOSAL
+}
+
+enum NeelanStatus {
+  DRAFT
+  PENDING_CHECK
+  PENDING_FE // checked; waiting for the FE-signed copy
+  PENDING_SEND
+  SENT
+  COMPLETED
+}
+
 enum CeaStatus {
   DRAFT
   SIGNED
@@ -1407,6 +1516,16 @@ enum ApprovalEventKind {
   BANDEYRI_GSR_REMOVED
   PAYMENT_REQUESTED
   PAYMENT_REQUEST_WITHDRAWN
+  NEELAN_SENT_FOR_CHECK
+  NEELAN_CALLED_BACK
+  NEELAN_CHECKED
+  NEELAN_FE_APPROVED
+  NEELAN_FE_COPY_REMOVED
+  NEELAN_RETURNED
+  NEELAN_REJECTED
+  NEELAN_SENT
+  NEELAN_COMPLETED
+  NEELAN_LOT_NUMBER_SET
 }
 
 // Polymorphic timeline table. Exactly one of `pvId` / `pettyCashId` is
@@ -1426,6 +1545,7 @@ model ApprovalEvent {
   fiyesReturnId            String?
   procurementId            String?
   recurringPaymentPeriodId String?
+  neelanFormId             String?
   pettyCashRole            String?
   actorId                  String
   comment                  String?
@@ -1441,6 +1561,7 @@ model ApprovalEvent {
   fiyesReturn            FiyesReturn?            @relation(fields: [fiyesReturnId], references: [id], onDelete: Cascade)
   procurement            Procurement?            @relation(fields: [procurementId], references: [id], onDelete: Cascade)
   recurringPaymentPeriod RecurringPaymentPeriod? @relation(fields: [recurringPaymentPeriodId], references: [id], onDelete: Cascade)
+  neelanForm             NeelanForm?             @relation(fields: [neelanFormId], references: [id], onDelete: Cascade)
   actor                  Staff                   @relation("ApprovalActor", fields: [actorId], references: [id])
 
   @@index([pvId, createdAt])
@@ -1453,5 +1574,6 @@ model ApprovalEvent {
   @@index([fiyesReturnId, createdAt])
   @@index([procurementId, createdAt])
   @@index([recurringPaymentPeriodId, createdAt])
+  @@index([neelanFormId, createdAt])
   @@map("approval_events")
 }

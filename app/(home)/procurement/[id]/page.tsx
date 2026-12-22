@@ -378,9 +378,9 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
                     </p>
                   ) : (
                     <ul className="divide-y">
-                      {rows.map((row) => (
-                        <li key={row.id} className="flex min-w-0 items-center gap-3 px-4 py-3 sm:gap-5 sm:px-5">
-                          <Link href={row.href} className="flex min-w-0 flex-1 items-center gap-3 sm:gap-5">
+                      {rows.map((row) => {
+                        const body = (
+                          <>
                             <span className="w-[110px] shrink-0 truncate font-mono text-sm font-medium sm:w-[150px]" title={row.num}>
                               {row.num}
                             </span>
@@ -395,12 +395,24 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
                                 {row.amount}
                               </span>
                             )}
-                          </Link>
-                          {canUpdate && (
-                            <UnlinkButton procurementId={p.id} type={stage.key} docId={row.id} label={`${stage.doc} ${row.num}`} />
-                          )}
-                        </li>
-                      ))}
+                          </>
+                        );
+                        const bodyClass = "flex min-w-0 flex-1 items-center gap-3 sm:gap-5";
+                        return (
+                          <li key={row.id} className="flex min-w-0 items-center gap-3 px-4 py-3 sm:gap-5 sm:px-5">
+                            {row.href ? (
+                              <Link href={row.href} className={bodyClass}>
+                                {body}
+                              </Link>
+                            ) : (
+                              <div className={bodyClass}>{body}</div>
+                            )}
+                            {canUpdate && row.href && (
+                              <UnlinkButton procurementId={p.id} type={stage.key} docId={row.id} label={`${stage.doc} ${row.num}`} />
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </section>
@@ -469,7 +481,8 @@ function assetCreationDetail(sets: ProcurementSummary["assetCreations"]): string
   return `${sets.length} sets · ${done} completed`;
 }
 
-type Row = { id: string; num: string; href: string; text: string; pill?: React.ReactNode; amount?: string };
+// A row without href is history only (a disposed asset): shown, not linked.
+type Row = { id: string; num: string; href?: string; text: string; pill?: React.ReactNode; amount?: string };
 
 function stageRows(p: ProcurementSummary, key: ProcurementDocType): Row[] {
   switch (key) {
@@ -529,11 +542,21 @@ function stageRows(p: ProcurementSummary, key: ProcurementDocType): Row[] {
       return p.assets.map((a) => ({
         id: a.id,
         num: a.assetNum,
-        href: `/asset/${encodeURIComponent(a.assetNum)}`,
+        // Disposed through a completed neelan form: no longer in the register.
+        href: a.isDeleted ? undefined : `/asset/${encodeURIComponent(a.assetNum)}`,
         text: [a.assetName, a.presentLocation].filter(Boolean).join(" · "),
+        pill: a.isDeleted ? <DisposedPill /> : undefined,
         amount: a.price != null ? `MVR ${money(a.price)}` : undefined,
       }));
   }
+}
+
+function DisposedPill() {
+  return (
+    <span className="inline-flex h-5 items-center rounded-full bg-muted px-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+      Disposed · not in the register
+    </span>
+  );
 }
 
 // Asset creation forms worked on together: made from the approved price

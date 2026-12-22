@@ -58,6 +58,16 @@ export const PERMISSIONS = {
   ASSET_EXPORT: "asset:export",
   ASSET_IMPORT: "asset:import",
 
+  // ----- Neelan / disposal (MoF form NL01) -----
+  // Check and both signatures are assignee-gated, not permission-gated.
+  NEELAN_READ: "neelan:read",
+  NEELAN_CREATE: "neelan:create",
+  // Edit drafts, upload the FE-signed copy, set the lot number, add photos.
+  NEELAN_UPDATE: "neelan:update",
+  NEELAN_DELETE: "neelan:delete",
+  // Mark a sent form completed: its assets leave the register.
+  NEELAN_COMPLETE: "neelan:complete",
+
   // ----- GSR Forms (Goods / Service Requisition) -----
   // Full approval workflow (like PV). Approve/receive actions are
   // assignee-gated, not permission-gated.
@@ -357,6 +367,38 @@ export const PERMISSION_GROUPS: {
         key: PERMISSIONS.ASSET_IMPORT,
         label: "Import Excel",
         description: "Bulk-load assets from a .xlsx file.",
+      },
+    ],
+  },
+  {
+    label: "Neelan / Disposal",
+    permissions: [
+      {
+        key: PERMISSIONS.NEELAN_READ,
+        label: "View neelan forms",
+        description: "Browse NL01 neelan and disposal forms, their asset photos, and download their PDFs.",
+      },
+      {
+        key: PERMISSIONS.NEELAN_CREATE,
+        label: "Create neelan form",
+        description: "Start an NL01 form from assets in the register.",
+      },
+      {
+        key: PERMISSIONS.NEELAN_UPDATE,
+        label: "Edit neelan form",
+        description:
+          "Edit draft forms, add asset photos, upload the FE-signed copy and set the lot number.",
+      },
+      {
+        key: PERMISSIONS.NEELAN_DELETE,
+        label: "Delete neelan form",
+        description: "Delete a draft form. Its assets become free for another form.",
+      },
+      {
+        key: PERMISSIONS.NEELAN_COMPLETE,
+        label: "Mark neelan form completed",
+        description:
+          "After the auction or disposal, mark a sent form completed. Its assets are removed from the asset register.",
       },
     ],
   },

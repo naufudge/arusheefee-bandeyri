@@ -6,6 +6,8 @@ import { detectPdfImage } from "@/lib/image-check";
 import { BANDEYRI_GSR_FILE_TYPE, CEA_SIGNED_FILE_TYPE, PO_FILE_TYPES } from "@/lib/procurement";
 import { PERIOD_FILE_TYPES, RECURRING_FILE_TYPES } from "@/lib/recurring-payment";
 import { PeriodFileRefusal, agreementFileRemoved, periodFileAdded, periodFileRemoved } from "./recurring-payment";
+import { ASSET_PHOTO_FILE_TYPE } from "@/lib/assets";
+import { NEELAN_FE_FILE_TYPE, neelanPhotosLocked } from "@/lib/neelan";
 
 // Who may read, upload and delete each reference type's attachments
 // (app/api/attachment). Types not listed (signatures, …) have their own
@@ -27,8 +29,9 @@ const GENERIC_TYPES = new Set(["pv", "petty_cash", "price_evaluation"]);
 // A procurement's PO and invoices: managed under its purchase order.
 const PO_TYPES = new Set<string>([PO_FILE_TYPES.po, PO_FILE_TYPES.invoice]);
 // Files whose first upload completes a stage and whose last removal undoes it:
-// a CEA's final signed copy, and a procurement's Bandeyri GSR approval.
-const STAGE_TYPES = new Set<string>([CEA_SIGNED_FILE_TYPE, BANDEYRI_GSR_FILE_TYPE]);
+// a CEA's final signed copy, a procurement's Bandeyri GSR approval, and a
+// neelan form's FE-signed copy.
+const STAGE_TYPES = new Set<string>([CEA_SIGNED_FILE_TYPE, BANDEYRI_GSR_FILE_TYPE, NEELAN_FE_FILE_TYPE]);
 // A recurring payment period's invoice, memo and PO: they move its payment
 // request (no PO: requested once the required ones are in) and are fixed
 // once it's received or paid.
@@ -39,19 +42,31 @@ export const isKnownAttachmentType = (type: string) =>
   PO_TYPES.has(type) ||
   STAGE_TYPES.has(type) ||
   PERIOD_TYPES.has(type) ||
-  type === RECURRING_FILE_TYPES.agreement;
+  type === RECURRING_FILE_TYPES.agreement ||
+  type === ASSET_PHOTO_FILE_TYPE;
 
 /** PO files: kept once the PO is received (the delete route checks). */
 export const isPoFileType = (type: string) => PO_TYPES.has(type);
 
 /** Stage files: their add and remove move the record's stage (see below). */
-// The agreement is one too: removing the last one clears its end date.
+// The agreement is one too: removing the last one clears its end date. So
+// are asset photos: their add and remove re-check the neelan form under a lock.
 export const isStageFileType = (type: string) =>
-  STAGE_TYPES.has(type) || PERIOD_TYPES.has(type) || type === RECURRING_FILE_TYPES.agreement;
+  STAGE_TYPES.has(type) ||
+  PERIOD_TYPES.has(type) ||
+  type === RECURRING_FILE_TYPES.agreement ||
+  type === ASSET_PHOTO_FILE_TYPE;
 
 /** Checked strictly: PDF or image only, size-capped, listed per record. */
 export const isStrictFileType = (type: string) =>
-  PO_TYPES.has(type) || STAGE_TYPES.has(type) || PERIOD_TYPES.has(type) || type === RECURRING_FILE_TYPES.agreement;
+  PO_TYPES.has(type) ||
+  STAGE_TYPES.has(type) ||
+  PERIOD_TYPES.has(type) ||
+  type === RECURRING_FILE_TYPES.agreement ||
+  type === ASSET_PHOTO_FILE_TYPE;
+
+/** Photos only: PNG or JPEG, never a PDF. */
+export const isImageOnlyType = (type: string) => type === ASSET_PHOTO_FILE_TYPE;
 
 export const STRICT_FILE_MAX_BYTES = 20 * 1024 * 1024;
 
@@ -119,6 +134,32 @@ export async function checkAttachmentAccess(
     return hasPermission(session, "recurringpayment:update") ? null : missing("recurringpayment:update");
   }
 
+  if (type === NEELAN_FE_FILE_TYPE) {
+    const form = await prisma.neelanForm.findUnique({ where: { id: referenceId }, select: { status: true } });
+    if (!form) return { status: 404, error: "Neelan form not found" };
+    if (action === "read") return hasPermission(session, "neelan:read") ? null : missing("neelan:read");
+    if (!hasPermission(session, "neelan:update")) return missing("neelan:update");
+    return neelanFeCopyRefusal(form.status, action);
+  }
+
+  if (type === ASSET_PHOTO_FILE_TYPE) {
+    const asset = await prisma.asset.findUnique({
+      where: { id: referenceId },
+      select: { isDeleted: true, neelanItem: { select: { form: { select: { status: true } } } } },
+    });
+    if (!asset) return { status: 404, error: "Asset not found" };
+    const formStatus = asset.neelanItem?.form.status ?? null;
+    if (action === "read") {
+      if (hasPermission(session, "asset:read")) return null;
+      // Shown on its neelan form, and downloaded for the portal from there.
+      if (formStatus && hasPermission(session, "neelan:read")) return null;
+      return missing("asset:read");
+    }
+    const viaNeelan = formStatus !== null && hasPermission(session, "neelan:update");
+    if (!hasPermission(session, "asset:update") && !viaNeelan) return missing("asset:update");
+    return assetPhotoRefusal(asset.isDeleted, formStatus);
+  }
+
   if (type === CEA_SIGNED_FILE_TYPE) {
     const cea = await prisma.capitalExpenditure.findUnique({ where: { id: referenceId }, select: { status: true } });
     if (!cea) return { status: 404, error: "CEA form not found" };
@@ -140,6 +181,46 @@ export async function checkAttachmentAccess(
   }
   const perm: Permission = type === BANDEYRI_GSR_FILE_TYPE ? "procurement:bandeyri_gsr" : "procurement:purchase_order";
   return hasPermission(session, perm) ? null : missing(perm);
+}
+
+// The FE signs the checked form, so its copy comes after checking; once the
+// form is sent for neelan it's part of what was sent.
+function neelanFeCopyRefusal(status: string, action: AttachmentAction): Refusal | null {
+  if (action === "upload" && status !== "PENDING_FE" && status !== "PENDING_SEND") {
+    return { status: 409, error: "Upload the FE-signed copy once the form has been checked, before it's sent for neelan." };
+  }
+  if (action === "delete" && neelanPhotosLocked(status)) {
+    return { status: 409, error: "The form has been sent for neelan, so its FE-signed copy is kept." };
+  }
+  return null;
+}
+
+// A disposed asset is read-only, and a sent form's photos are what went to
+// the portal.
+function assetPhotoRefusal(isDeleted: boolean, formStatus: string | null): Refusal | null {
+  if (isDeleted) return { status: 409, error: "This asset has been removed from the register, so its photos are kept." };
+  if (formStatus && neelanPhotosLocked(formStatus)) {
+    return { status: 409, error: "This asset's neelan form has been sent, so its photos are kept." };
+  }
+  return null;
+}
+
+// Locks the asset's neelan form (if any) and re-checks, inside a photo's
+// add or remove. sendForNeelan locks the same row before counting photos.
+async function assetPhotoChanged(tx: Prisma.TransactionClient, assetId: string) {
+  const asset = await tx.asset.findUnique({
+    where: { id: assetId },
+    select: { isDeleted: true, neelanItem: { select: { formId: true } } },
+  });
+  if (!asset) throw new StageFileRefusal({ status: 404, error: "Asset not found" });
+  let formStatus: string | null = null;
+  if (asset.neelanItem) {
+    await tx.neelanForm.updateMany({ where: { id: asset.neelanItem.formId }, data: { updatedAt: new Date() } });
+    const form = await tx.neelanForm.findUnique({ where: { id: asset.neelanItem.formId }, select: { status: true } });
+    formStatus = form?.status ?? null;
+  }
+  const refusal = assetPhotoRefusal(asset.isDeleted, formStatus);
+  if (refusal) throw new StageFileRefusal(refusal);
 }
 
 /** Thrown inside a stage file's transaction when the record can't take it. */
@@ -180,7 +261,25 @@ export async function stageFileAdded(
     if (!rp.includesAgreement) throw new StageFileRefusal(AGREEMENT_OFF);
     return;
   }
+  if (type === ASSET_PHOTO_FILE_TYPE) return assetPhotoChanged(tx, referenceId);
   const now = new Date();
+  if (type === NEELAN_FE_FILE_TYPE) {
+    await tx.neelanForm.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
+    const form = await tx.neelanForm.findUnique({ where: { id: referenceId }, select: { status: true } });
+    if (!form) throw new StageFileRefusal({ status: 404, error: "Neelan form not found" });
+    const refusal = neelanFeCopyRefusal(form.status, "upload");
+    if (refusal) throw new StageFileRefusal(refusal);
+    const { count } = await tx.neelanForm.updateMany({
+      where: { id: referenceId, status: "PENDING_FE" },
+      data: { status: "PENDING_SEND", feApprovedAt: now },
+    });
+    if (count > 0) {
+      await tx.approvalEvent.create({
+        data: { kind: "NEELAN_FE_APPROVED", neelanFormId: referenceId, actorId, comment: label },
+      });
+    }
+    return;
+  }
   if (type === CEA_SIGNED_FILE_TYPE) {
     // Unconditional, so it always locks; then the status is current.
     await tx.capitalExpenditure.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
@@ -227,7 +326,27 @@ export async function stageFileRemoved(
 ) {
   if (PERIOD_TYPES.has(type)) return asStageRefusal(() => periodFileRemoved(tx, referenceId, actorId, label));
   if (type === RECURRING_FILE_TYPES.agreement) return agreementFileRemoved(tx, referenceId);
+  if (type === ASSET_PHOTO_FILE_TYPE) return assetPhotoChanged(tx, referenceId);
   const now = new Date();
+  if (type === NEELAN_FE_FILE_TYPE) {
+    await tx.neelanForm.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
+    const form = await tx.neelanForm.findUnique({ where: { id: referenceId }, select: { status: true } });
+    if (!form) throw new StageFileRefusal({ status: 404, error: "Neelan form not found" });
+    const refusal = neelanFeCopyRefusal(form.status, "delete");
+    if (refusal) throw new StageFileRefusal(refusal);
+    const left = await tx.attachment.count({ where: { reference_type: type, reference_id: referenceId } });
+    if (left > 0) return;
+    const { count } = await tx.neelanForm.updateMany({
+      where: { id: referenceId, status: "PENDING_SEND" },
+      data: { status: "PENDING_FE", feApprovedAt: null },
+    });
+    if (count > 0) {
+      await tx.approvalEvent.create({
+        data: { kind: "NEELAN_FE_COPY_REMOVED", neelanFormId: referenceId, actorId, comment: label },
+      });
+    }
+    return;
+  }
   if (type === CEA_SIGNED_FILE_TYPE) {
     await tx.capitalExpenditure.updateMany({ where: { id: referenceId }, data: { updatedAt: now } });
   } else {
@@ -283,12 +402,15 @@ const INLINE_TYPES = new Set([
 ]);
 
 /** Download headers: inline only for safe types, never sniffed, any filename. */
-export function downloadHeaders(mimeType: string, filename: string): Headers {
+export function downloadHeaders(mimeType: string, filename: string, referenceType?: string): Headers {
   const type = mimeType.toLowerCase().split(";")[0].trim();
   const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  return new Headers({
+  const headers = new Headers({
     "Content-Type": mimeType,
     "Content-Disposition": `${INLINE_TYPES.has(type) ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
     "X-Content-Type-Options": "nosniff",
   });
+  // A photo's file never changes under its id, so thumbnails load once.
+  if (referenceType === ASSET_PHOTO_FILE_TYPE) headers.set("Cache-Control", "private, max-age=86400");
+  return headers;
 }

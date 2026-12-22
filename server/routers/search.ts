@@ -23,6 +23,7 @@ import { MONTH_NAMES, returnTitle } from "@/lib/fiyes";
 import { stockNameKey } from "../lib/stock";
 import { FREQUENCY_LABEL, periodHref, periodLabel } from "@/lib/recurring-payment";
 import { salaryPeriodLabel } from "@/lib/salary";
+import { ACTIVE_ASSET } from "@/lib/assets";
 
 type Args = { db: PrismaClient; q: string; take: number; limit: number };
 
@@ -399,12 +400,13 @@ async function searchAsset({ db, q, take, limit }: Args) {
   } as const;
   const [exact, rows] = await Promise.all([
     db.asset.findMany({
-      where: { OR: [{ assetNum: exactly(q) }, { SAPassetNum: exactly(q) }] },
+      where: { ...ACTIVE_ASSET, OR: [{ assetNum: exactly(q) }, { SAPassetNum: exactly(q) }] },
       select,
       take: 1,
     }),
     db.asset.findMany({
       where: {
+        ...ACTIVE_ASSET,
         OR: [
           { assetNum: containsCi(q) },
           { SAPassetNum: containsCi(q) },
@@ -650,6 +652,65 @@ async function searchCea({ db, q, take, limit }: Args) {
   };
 }
 
+async function searchNeelan({ db, q, take, limit }: Args) {
+  const select = {
+    id: true,
+    num: true,
+    kind: true,
+    lotNumber: true,
+    createdAt: true,
+    status: true,
+    items: { select: { inventoryNo: true, nameDv: true, asset: { select: { assetName: true } } }, orderBy: { sortOrder: "asc" } },
+  } as const;
+  const [exact, rows] = await Promise.all([
+    db.neelanForm.findMany({ where: { num: exactly(q) }, select, take: 1 }),
+    db.neelanForm.findMany({
+      where: {
+        OR: [
+          { num: containsCi(q) },
+          { lotNumber: containsCi(q) },
+          {
+            items: {
+              some: {
+                OR: [
+                  { inventoryNo: containsCi(q) },
+                  { nameDv: containsCi(q) },
+                  { asset: { is: { assetName: containsCi(q) } } },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      select,
+      orderBy: { createdAt: "desc" },
+      take,
+    }),
+  ]);
+  const { items, hasMore } = rankHits(exact, rows, limit, (r) => [r.createdAt]);
+  return {
+    module: "neelan" as const,
+    hasMore,
+    items: items.map((r) => {
+      const title = joinList(r.items.map((i) => i.asset.assetName)) || "—";
+      const matchedItem = r.items.find((i) => i.inventoryNo.toLowerCase().includes(q.toLowerCase()));
+      return {
+        id: r.id,
+        href: `/neelan/${enc(r.num)}`,
+        num: r.num,
+        title,
+        subtitle: `${r.kind === "NEELAN" ? "Neelan" : "Disposal"} · ${r.items.length} asset${r.items.length === 1 ? "" : "s"}`,
+        note: matchedOn(q, [r.num, title], [
+          ["Lot", r.lotNumber],
+          ["Asset", matchedItem?.inventoryNo],
+        ]),
+        date: isoDate(r.createdAt),
+        status: r.status,
+      };
+    }),
+  };
+}
+
 async function searchFiyes({ db, q, take, limit }: Args) {
   const payableMatch = { OR: [{ invoiceNumber: containsCi(q) }, { vendorName: containsCi(q) }] };
   // "oct" or "October" finds that month's returns.
@@ -720,6 +781,7 @@ const SEARCHERS = {
   priceeval: searchPriceEval,
   assetcreation: searchAssetCreation,
   asset: searchAsset,
+  neelan: searchNeelan,
   procurement: searchProcurement,
   recurringPayment: searchRecurringPayment,
   salary: searchSalary,

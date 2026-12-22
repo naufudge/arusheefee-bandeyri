@@ -67,6 +67,7 @@ type CommitResult = {
   skipped: number;
   skippedExisting: number;
   skippedInFileDuplicate: number;
+  skippedLocked: number;
   failed: { num: string; sheet: string; error: string }[];
 };
 
@@ -751,6 +752,13 @@ function ResultStage({ result }: { result: CommitResult }) {
               </span>{" "}
               duplicate asset number{result.skippedInFileDuplicate === 1 ? "" : "s"}{" "}
               within the file (only the first copy of each was imported)
+            </span>
+          )}
+          {result.skippedLocked > 0 && (
+            <span>
+              {(result.skippedExisting > 0 || result.skippedInFileDuplicate > 0) && " · "}
+              <span className="font-mono tabular-nums text-foreground">{result.skippedLocked}</span> on a neelan form or
+              removed from the register (left as they are)
             </span>
           )}
         </div>

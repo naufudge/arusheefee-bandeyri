@@ -53,7 +53,7 @@ export function suggestReportNum(weekStart: Date): string {
 }
 
 /** "04 ޖަނަވަރީ 2026" — day, Dhivehi month, year. */
-function dhivehiDate(d: Date): string {
+export function dhivehiDate(d: Date): string {
   return `${pad(d.getUTCDate())} ${DHIVEHI_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 

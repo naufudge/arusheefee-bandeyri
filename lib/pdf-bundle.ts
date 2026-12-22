@@ -1,6 +1,7 @@
 import { PDFDocument, type PDFImage } from "pdf-lib";
 import { getAttachmentKind } from "@/lib/attachment-kind";
 import { attachmentUrl, type DocsSource } from "@/lib/docs-source";
+import { reencodeAsJpeg } from "@/lib/image-upload";
 
 export type AttachmentMeta = {
   id: number;
@@ -71,43 +72,6 @@ function pngNeedsReencode(b: Uint8Array): boolean {
   return b.length < 29 || b[24] === 16 || b[28] !== 0;
 }
 
-type DecodedImage = {
-  source: CanvasImageSource;
-  width: number;
-  height: number;
-  release: () => void;
-};
-
-async function decodeImage(blob: Blob): Promise<DecodedImage> {
-  try {
-    const bitmap = await createImageBitmap(blob);
-    return {
-      source: bitmap,
-      width: bitmap.width,
-      height: bitmap.height,
-      release: () => bitmap.close(),
-    };
-  } catch {
-    // Safari quirks and SVG go through an <img> element instead.
-    return await new Promise<DecodedImage>((resolve, reject) => {
-      const url = URL.createObjectURL(blob);
-      const img = new Image();
-      img.onload = () =>
-        resolve({
-          source: img,
-          width: img.naturalWidth || img.width,
-          height: img.naturalHeight || img.height,
-          release: () => URL.revokeObjectURL(url),
-        });
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error("image decode failed"));
-      };
-      img.src = url;
-    });
-  }
-}
-
 /**
  * Decode via the browser and re-encode as JPEG. Covers everything
  * pdf-lib can't take directly (webp, gif, bmp, avif, svg, interlaced or
@@ -120,44 +84,11 @@ async function reencodeViaCanvas(
   const blob = new Blob([bytes as BlobPart], {
     type: mimeHint || "application/octet-stream",
   });
-  const decoded = await decodeImage(blob);
-
-  try {
-    if (!decoded.width || !decoded.height) {
-      throw new Error("zero-dimension image");
-    }
-
-    const scale = Math.min(
-      1,
-      MAX_DIM / Math.max(decoded.width, decoded.height),
-    );
-    const w = Math.max(1, Math.round(decoded.width * scale));
-    const h = Math.max(1, Math.round(decoded.height * scale));
-
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("canvas 2d context unavailable");
-
-    // Flatten alpha onto white first — a PDF page has no transparency
-    // backdrop, so an un-flattened transparent PNG renders black in
-    // some viewers.
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(decoded.source, 0, 0, w, h);
-
-    // JPEG rather than PNG: re-encoding a 12MP photo as PNG would add
-    // tens of megabytes. `toBlob` throws on a tainted canvas (SVG, in
-    // some engines), which is reported as a per-attachment error.
-    const out = await new Promise<Blob | null>((r) =>
-      canvas.toBlob(r, "image/jpeg", 0.92),
-    );
-    if (!out) throw new Error("canvas encode failed");
-    return new Uint8Array(await out.arrayBuffer());
-  } finally {
-    decoded.release();
-  }
+  // JPEG rather than PNG: re-encoding a 12MP photo as PNG would add tens of
+  // megabytes. Alpha is flattened onto white: a PDF page has no
+  // transparency backdrop.
+  const out = await reencodeAsJpeg(blob, MAX_DIM, 0.92);
+  return new Uint8Array(await out.arrayBuffer());
 }
 
 async function embedImageBytes(

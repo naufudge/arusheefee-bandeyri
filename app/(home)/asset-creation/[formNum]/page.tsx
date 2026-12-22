@@ -314,7 +314,15 @@ const AssetCreationDetailPage = ({ params }: { params: Promise<{ formNum: string
                           </span>
                         ) : (
                           f.assets.map((a) =>
-                            canReadAssets ? (
+                            a.isDeleted ? (
+                              <span
+                                key={a.id}
+                                title="Disposed through a completed neelan form"
+                                className="rounded border border-dashed px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground line-through"
+                              >
+                                {a.assetNum}
+                              </span>
+                            ) : canReadAssets ? (
                               <Link
                                 key={a.id}
                                 href={`/asset/${encodeURIComponent(a.assetNum)}`}

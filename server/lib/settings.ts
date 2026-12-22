@@ -62,6 +62,28 @@ export async function getCeaFe(db: Db): Promise<CeaFe> {
   };
 }
 
+/** The parent ministry, printed in form headings such as NL01 (Settings → General). */
+export interface ParentMinistry {
+  nameEn: string;
+  nameDv: string;
+}
+
+export const PARENT_MINISTRY_KEYS: Record<keyof ParentMinistry, string> = {
+  nameEn: "parent_ministry_en",
+  nameDv: "parent_ministry_dv",
+};
+
+export async function getParentMinistry(db: Db): Promise<ParentMinistry> {
+  const rows = await db.appSetting.findMany({
+    where: { key: { in: Object.values(PARENT_MINISTRY_KEYS) } },
+  });
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
+  return {
+    nameEn: byKey.get(PARENT_MINISTRY_KEYS.nameEn) ?? "",
+    nameDv: byKey.get(PARENT_MINISTRY_KEYS.nameDv) ?? "",
+  };
+}
+
 /** The office stamp printed on signed CEA forms, as an image data URL. */
 export const OFFICE_STAMP_KEY = "office_stamp";
 

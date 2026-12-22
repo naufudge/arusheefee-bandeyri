@@ -13,6 +13,8 @@ import {
   Boxes,
   MapPin,
   FileStack,
+  Gavel,
+  Images,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -35,6 +37,8 @@ import { useToast } from "@/hooks/use-toast";
 import { getCategoryNumber } from "@/lib/constants/assetCategories";
 import { formatNumberWithCommas } from "@/utils/helpers";
 import AssetQrCode from "@/components/asset/AssetQrCode";
+import { AssetPhotos } from "@/components/asset/AssetPhotos";
+import { NEELAN_KIND_LABEL, NEELAN_STATUS_LABEL, neelanPhotosLocked } from "@/lib/neelan";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AssetRow = any;
@@ -90,6 +94,7 @@ const AssetDetailPage = ({
   const hasAccess = useHasPermission(PERMISSIONS.ASSET_READ);
   const canUpdate = useHasPermission(PERMISSIONS.ASSET_UPDATE);
   const canDelete = useHasPermission(PERMISSIONS.ASSET_DELETE);
+  const canUpdateNeelan = useHasPermission(PERMISSIONS.NEELAN_UPDATE);
 
   const {
     data: asset,
@@ -168,7 +173,7 @@ const AssetDetailPage = ({
                 <span className="hidden sm:inline">Edit</span>
               </Link>
             )}
-            {asset && canDelete && (
+            {asset && canDelete && !asset.neelan && (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <button
@@ -274,6 +279,20 @@ const AssetDetailPage = ({
           </div>
         ) : (
           <>
+            {asset.neelan && (
+              <Link
+                href={`/neelan/${encodeURIComponent(asset.neelan.num)}`}
+                className="flex items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 transition hover:bg-amber-100 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-100 lg:col-span-3"
+              >
+                <Gavel className="size-4 shrink-0" />
+                <span className="min-w-0">
+                  On {NEELAN_KIND_LABEL[asset.neelan.kind].toLowerCase()} form{" "}
+                  <span className="font-mono font-medium">{asset.neelan.num}</span> ·{" "}
+                  {NEELAN_STATUS_LABEL[asset.neelan.status]}
+                </span>
+              </Link>
+            )}
+
             {/* Details */}
             <section className="rounded-md border bg-card lg:col-span-2">
               <header className="border-b px-4 py-3 sm:px-5">
@@ -355,8 +374,33 @@ const AssetDetailPage = ({
               </dl>
             </section>
 
-            {/* QR */}
-            <aside className="lg:col-span-1">
+            {/* QR and photos */}
+            <aside className="space-y-4 sm:space-y-6 lg:col-span-1">
+              <section className="rounded-md border bg-card">
+                <header className="flex items-center gap-2 border-b px-4 py-3 sm:px-5">
+                  <Images className="size-4 text-muted-foreground" />
+                  <h2 className="text-sm font-semibold">Photos</h2>
+                  <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {asset.photos.length}
+                  </span>
+                </header>
+                <div className="p-4 sm:px-5">
+                  <AssetPhotos
+                    assetId={asset.id}
+                    assetNum={asset.assetNum}
+                    photos={asset.photos}
+                    canEdit={canUpdate || (!!asset.neelan && canUpdateNeelan)}
+                    lockedReason={
+                      asset.neelan && neelanPhotosLocked(asset.neelan.status)
+                        ? "Its neelan form has been sent, so the photos are kept as they are."
+                        : undefined
+                    }
+                    onChange={() =>
+                      queryClient.invalidateQueries({ queryKey: trpc.asset.getByNum.queryKey({ assetNum }) })
+                    }
+                  />
+                </div>
+              </section>
               <AssetQrCode
                 assetNum={asset.assetNum}
                 assetName={asset.assetName}

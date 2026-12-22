@@ -20,6 +20,8 @@ import { AttachmentPreview } from "@/components/attachments/AttachmentPreview";
 import { getAttachmentKind, isPreviewable } from "@/lib/attachment-kind";
 import type { BANDEYRI_GSR_FILE_TYPE, CEA_SIGNED_FILE_TYPE, PoFileType } from "@/lib/procurement";
 import type { RECURRING_FILE_TYPES } from "@/lib/recurring-payment";
+import type { NEELAN_FE_FILE_TYPE } from "@/lib/neelan";
+import { deleteAttachment, uploadAttachment } from "@/lib/attachment-upload";
 
 type Attachment = {
   id: number;
@@ -38,6 +40,7 @@ interface AttachmentSectionProps {
     | PoFileType
     | typeof BANDEYRI_GSR_FILE_TYPE
     | typeof CEA_SIGNED_FILE_TYPE
+    | typeof NEELAN_FE_FILE_TYPE
     | (typeof RECURRING_FILE_TYPES)[keyof typeof RECURRING_FILE_TYPES];
   referenceId: string;
   /** Heading; "Reference documents" by default. */
@@ -151,31 +154,17 @@ export function AttachmentSection({
     const desc = description.trim() || file.name;
     setBusy(true);
     try {
-      const qs = new URLSearchParams({
+      const res = await uploadAttachment<{ assetForms: number }>({
         referenceType,
         referenceId,
+        file,
         description: desc,
-        filename: file.name,
-      });
-      const res = await fetch(`/api/attachment?${qs.toString()}`, {
-        method: "POST",
-        headers: { "Content-Type": file.type || "application/octet-stream" },
-        body: file,
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          detail?: string;
-        };
-        toast({
-          title: "Upload failed",
-          description:
-            [body.error, body.detail].filter(Boolean).join(" — ") ||
-            `Status ${res.status}`,
-        });
+        toast({ title: "Upload failed", description: res.error });
         return;
       }
-      const added = (await res.json()) as { assetForms: number };
+      const added = res.body;
       setDescription("");
       toast({ title: "Attached", description: desc });
       await load();
@@ -190,13 +179,9 @@ export function AttachmentSection({
     if (!confirm(`Remove "${name}"?`)) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/attachment/${id}`, { method: "DELETE" });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        toast({
-          title: "Delete failed",
-          description: body.error ?? `Status ${res.status}`,
-        });
+      const error = await deleteAttachment(id);
+      if (error) {
+        toast({ title: "Delete failed", description: error });
         return;
       }
       toast({ title: "Attachment removed" });

@@ -27,6 +27,7 @@ import {
   Repeat,
   ChartColumn,
   Banknote,
+  Gavel,
 } from "lucide-react";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 
@@ -165,6 +166,12 @@ export const navGroups: NavGroup[] = [
         url: "/asset/create",
         icon: PackagePlus,
         requires: PERMISSIONS.ASSET_CREATE,
+      },
+      {
+        title: "Neelan / Disposal",
+        url: "/neelan-register",
+        icon: Gavel,
+        requires: PERMISSIONS.NEELAN_READ,
       },
     ],
   },
