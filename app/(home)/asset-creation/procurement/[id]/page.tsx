@@ -1,6 +1,6 @@
 "use client";
 
-import React, { use } from "react";
+import React, { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -29,6 +29,7 @@ const ProcurementAssetFormsPage = ({ params }: { params: Promise<{ id: string }>
   const { data: session } = useSession();
   const hasAccess = useHasPermission(PERMISSIONS.ASSETCREATION_READ);
   const canUpdate = useHasPermission(PERMISSIONS.ASSETCREATION_UPDATE);
+  const [ticked, setTicked] = useState<string[] | null>(null);
 
   const { data, isLoading, error } = useQuery({
     ...trpc.assetCreation.procurementSets.queryOptions({ procurementId: id }),
@@ -130,7 +131,7 @@ const ProcurementAssetFormsPage = ({ params }: { params: Promise<{ id: string }>
               </ul>
             </section>
 
-            {drafts.length > 0 && canUpdate && <SetsEditor key={`edit-${version}`} procurementId={id} drafts={drafts} />}
+            {drafts.length > 0 && canUpdate && <SetsEditor key={`edit-${version}`} procurementId={id} drafts={drafts} ticked={ticked} onTick={setTicked} />}
 
             {session?.user?.id && (
               <SetsSigning key={`sign-${version}`} procurementId={id} sets={sets} currentUserId={session.user.id} />

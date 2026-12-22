@@ -41,7 +41,7 @@ export function AssetDateField<T extends AssetDateFields>({
   const errors = form.formState.errors;
 
   const setMode = (mode: "YEAR" | "FULL") => {
-    form.setValue("datePrecision", mode, { shouldValidate: true });
+    form.setValue("datePrecision", mode, { shouldDirty: true, shouldValidate: true });
   };
 
   return (
@@ -85,6 +85,7 @@ export function AssetDateField<T extends AssetDateFields>({
           value={year ?? ""}
           onChange={(e) =>
             form.setValue("year", e.target.value.replace(/[^\d]/g, ""), {
+              shouldDirty: true,
               shouldValidate: true,
             })
           }
@@ -110,7 +111,7 @@ export function AssetDateField<T extends AssetDateFields>({
               mode="single"
               selected={date ?? undefined}
               onSelect={(d) =>
-                form.setValue("date", d ?? null, { shouldValidate: true })
+                form.setValue("date", d ?? null, { shouldDirty: true, shouldValidate: true })
               }
               disabled={(d) =>
                 d > new Date() || d < new Date("1900-01-01")

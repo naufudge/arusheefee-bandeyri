@@ -64,6 +64,8 @@ const GROUPS: SharedKey[][] = [
   ["datePrecision", "year", "date"],
   ["category", "subcategory", "assetType", "assetSubtype"],
 ];
+const GROUPED = new Set<SharedKey>(GROUPS.flat());
+const groupOf = (key: SharedKey) => GROUPS.find((g) => g.includes(key)) ?? [key];
 const SHARED_KEYS = [
   "agencyName", "businessArea", "costCentre", "fund", "functionalArea",
   "location", "useOfAsset", "requestedAssetClass", "vendor", "manufacturer",
@@ -130,9 +132,8 @@ function common(sets: ProcurementSet[]): { values: Shared; mixed: Set<SharedKey>
   const values = { ...BLANK };
   const mixed = new Set<SharedKey>();
   if (shapes.length === 0) return { values, mixed };
-  const grouped = new Set(GROUPS.flat());
   for (const key of SHARED_KEYS) {
-    if (grouped.has(key)) continue;
+    if (GROUPED.has(key)) continue;
     const first = shapes[0][key];
     if (shapes.every((s) => sameValue(s[key], first))) (values as Record<SharedKey, unknown>)[key] = first;
     else mixed.add(key);
@@ -152,12 +153,25 @@ function common(sets: ProcurementSet[]): { values: Shared; mixed: Set<SharedKey>
  * ticked set (only the fields changed here), and each set keeps its own
  * description and value in its row. Each set can still be opened on its own.
  */
-export function SetsEditor({ procurementId, drafts }: { procurementId: string; drafts: ProcurementSet[] }) {
+export function SetsEditor({
+  procurementId,
+  drafts,
+  ticked,
+  onTick,
+}: {
+  procurementId: string;
+  drafts: ProcurementSet[];
+  /** Ticks kept by the page, so they survive the remount after a save. */
+  ticked?: string[] | null;
+  onTick?: (ids: string[]) => void;
+}) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(drafts.map((d) => d.id)));
+  const [selected, setSelected] = useState<Set<string>>(
+    () => new Set(drafts.filter((d) => !ticked || ticked.includes(d.id)).map((d) => d.id)),
+  );
   const chosen = drafts.filter((d) => selected.has(d.id));
   const { values: initial, mixed } = common(chosen);
 
@@ -175,6 +189,8 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
   const { control, register, formState, setValue, getValues, resetField, setError, clearErrors } = form;
   const { fields } = useFieldArray({ control, name: "rows", keyName: "key" });
   const dirty = formState.dirtyFields;
+  // A group counts as changed when any part of it is, since it's applied whole.
+  const isChanged = (key: SharedKey) => groupOf(key).some((k) => dirty[k]);
 
   const { data: staff } = useQuery(trpc.staff.list.queryOptions());
   const currentStaff = useCurrentStaff(staff);
@@ -195,11 +211,10 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
   // Ticking changes what the forms share; fields not yet changed show it.
   const choose = (next: Set<string>) => {
     setSelected(next);
+    onTick?.([...next]);
     const { values } = common(drafts.filter((d) => next.has(d.id)));
-    const touched = new Set(SHARED_KEYS.filter((k) => dirty[k]));
-    for (const group of GROUPS) if (group.some((k) => touched.has(k))) group.forEach((k) => touched.add(k));
     for (const key of SHARED_KEYS) {
-      if (!touched.has(key)) resetField(key, { defaultValue: values[key] as never });
+      if (!isChanged(key)) resetField(key, { defaultValue: values[key] as never });
     }
   };
 
@@ -214,7 +229,10 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
     }),
   );
 
-  const changedShared = SHARED_KEYS.filter((k) => dirty[k]);
+  const changedShared = [
+    ...SHARED_KEYS.filter((k) => !GROUPED.has(k) && dirty[k]),
+    ...GROUPS.filter((g) => g.some((k) => dirty[k])).map((g) => g[0]),
+  ];
   const changedRows = (dirty.rows ?? []).map((r, i) => (r && Object.values(r).some(Boolean) ? i : -1)).filter((i) => i >= 0);
   const nothingToSave = (changedShared.length === 0 || chosen.length === 0) && changedRows.length === 0;
 
@@ -243,7 +261,8 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
         else shared.requestedAssetClass = v.requestedAssetClass;
       }
       if (dirty.purchasedNew && v.purchasedNew) shared.purchasedNew = v.purchasedNew === "yes";
-      if (GROUPS[0].some((k) => dirty[k])) {
+      if (isChanged("datePrecision")) {
+        if (v.datePrecision === "YEAR" && v.year && !/^\d{4}$/.test(v.year)) need("year", "Enter a 4-digit year");
         shared.acquisitionPrecision = v.datePrecision;
         shared.acquisitionDate =
           v.datePrecision === "YEAR"
@@ -257,7 +276,7 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
           need("usefulLifeYears", "Whole years, 0–100");
         } else shared.usefulLifeYears = years;
       }
-      if (GROUPS[1].some((k) => dirty[k])) {
+      if (isChanged("category")) {
         const leaf = v.assetSubtype.trim() || v.assetType.trim();
         shared.registerCategory = clean(v.category);
         shared.registerSubcategory = clean(v.subcategory);
@@ -291,11 +310,11 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
 
   const allTicked = selected.size === drafts.length;
   const hint = (key: SharedKey) =>
-    mixed.has(key) && !dirty[key] ? (
+    mixed.has(key) && !isChanged(key) ? (
       <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">Differs between the ticked forms; left as each has it.</p>
     ) : null;
   // A changed field is outlined, so it's clear what will be applied.
-  const changed = (key: SharedKey) => (dirty[key] ? "ring-2 ring-sky-500/40" : "");
+  const changed = (key: SharedKey) => (isChanged(key) ? "ring-2 ring-sky-500/40" : "");
 
   const classCode = useWatch({ control, name: "requestedAssetClass" });
   const signers = useWatch({ control, name: ["requestedById", "authorizedById", "sapUpdatedById"] });
@@ -451,7 +470,7 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
           </div>
 
           <div className="mt-5 grid gap-5 md:grid-cols-3">
-            <div className={cn("rounded-md md:col-span-1", GROUPS[0].some((k) => dirty[k]) && "ring-2 ring-sky-500/40")}>
+            <div className={cn("rounded-md md:col-span-1", changed("datePrecision"))}>
               <AssetDateField form={form} label="Acquisition date" />
               {hint("datePrecision")}
             </div>
@@ -468,7 +487,7 @@ export function SetsEditor({ procurementId, drafts }: { procurementId: string; d
             </Field>
           </div>
 
-          <div className={cn("mt-6 rounded-md", GROUPS[1].some((k) => dirty[k]) && "ring-2 ring-sky-500/40")}>
+          <div className={cn("mt-6 rounded-md", changed("category"))}>
             <div className={cn(LABEL, "mb-3")}>Asset register</div>
             <AssetCategorySelect form={form} />
             {hint("category")}

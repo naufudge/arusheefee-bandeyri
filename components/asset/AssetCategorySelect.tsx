@@ -77,28 +77,28 @@ export function AssetCategorySelect<T extends AssetCategoryFields>({
   const hasSubtypes = subtypes.length > 0;
 
   const onCategoryChange = (value: string) => {
-    form.setValue("category", value, { shouldValidate: true });
-    form.setValue("subcategory", "");
+    form.setValue("category", value, { shouldDirty: true, shouldValidate: true });
+    form.setValue("subcategory", "", { shouldDirty: true });
     setManualType(false);
-    form.setValue("assetType", "", { shouldValidate: true });
-    form.setValue("assetSubtype", "");
+    form.setValue("assetType", "", { shouldDirty: true, shouldValidate: true });
+    form.setValue("assetSubtype", "", { shouldDirty: true });
   };
 
   const onSubcategoryChange = (value: string) => {
-    form.setValue("subcategory", value);
+    form.setValue("subcategory", value, { shouldDirty: true });
     setManualType(false);
-    form.setValue("assetType", "", { shouldValidate: true });
-    form.setValue("assetSubtype", "");
+    form.setValue("assetType", "", { shouldDirty: true, shouldValidate: true });
+    form.setValue("assetSubtype", "", { shouldDirty: true });
   };
 
   const onTypeChange = (value: string) => {
-    form.setValue("assetType", value, { shouldValidate: true });
+    form.setValue("assetType", value, { shouldDirty: true, shouldValidate: true });
     // A different type has its own (or no) sub-types — clear any prior choice.
-    form.setValue("assetSubtype", "");
+    form.setValue("assetSubtype", "", { shouldDirty: true });
   };
 
   const onSubtypeChange = (value: string) => {
-    form.setValue("assetSubtype", value);
+    form.setValue("assetSubtype", value, { shouldDirty: true });
   };
 
   const categoryNumber = category ? getCategoryNumber(category) : undefined;
@@ -216,8 +216,8 @@ export function AssetCategorySelect<T extends AssetCategoryFields>({
                 checked={manualType}
                 onChange={(e) => {
                   setManualType(e.target.checked);
-                  form.setValue("assetType", "", { shouldValidate: true });
-                  form.setValue("assetSubtype", "");
+                  form.setValue("assetType", "", { shouldDirty: true, shouldValidate: true });
+                  form.setValue("assetSubtype", "", { shouldDirty: true });
                 }}
                 className="size-3.5 rounded border-input accent-foreground"
               />
@@ -232,6 +232,7 @@ export function AssetCategorySelect<T extends AssetCategoryFields>({
             value={assetType}
             onChange={(e) =>
               form.setValue("assetType", e.target.value, {
+                shouldDirty: true,
                 shouldValidate: true,
               })
             }
