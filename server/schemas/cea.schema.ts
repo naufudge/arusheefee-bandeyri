@@ -26,7 +26,7 @@ const ceaFields = {
   feDesignationDv: text(200),
   // Who requests it, and so signs it in the app.
   requestedById: z.string().cuid().optional().nullable(),
-  items: z.array(ceaItemSchema).max(50),
+  items: z.array(ceaItemSchema),
 };
 
 export const createCeaSchema = z.object({

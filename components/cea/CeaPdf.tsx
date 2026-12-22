@@ -170,6 +170,9 @@ export default function CeaPdf({ data }: { data: CeaPdfData }) {
   // The printed row is 72.62 pt; up to three fit one page, so more get
   // compact rows that grow only as their text needs.
   const rowHeight = rows.length <= 3 ? ITEM_ROW : 2 * ROW;
+  // The balance and code span every row. Centred, a long table would print
+  // them pages in; at the top they stay beside the first item.
+  const spanAlign = rows.length <= 3 ? { justifyContent: "center" as const } : { paddingTop: rowHeight / 2 - 7 };
   const blockLabel = (t: string, base: number, edge: number, align: "right" | "center", underline: [number, number]) => (
     <>
       <Put baseline={base} edge={edge} align={align}>{t}</Put>
@@ -268,10 +271,10 @@ export default function CeaPdf({ data }: { data: CeaPdfData }) {
                 </View>
               ))}
             </View>
-            <View style={{ width: w(H, I), borderRightWidth: LINE, borderColor: "#000", justifyContent: "center" }}>
+            <View style={[{ width: w(H, I), borderRightWidth: LINE, borderColor: "#000" }, spanAlign]}>
               <Cell text={money(data.budgetBalance)} width={w(H, I)} money />
             </View>
-            <View style={{ flex: 1, justifyContent: "center" }}>
+            <View style={[{ flex: 1 }, spanAlign]}>
               <Cell text={data.glCode != null ? String(data.glCode) : ""} width={w(I, END)} />
             </View>
           </View>

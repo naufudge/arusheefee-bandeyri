@@ -576,7 +576,6 @@ export function CeaForm({ cea, live: liveProp, feDefaults, procurementId }: CeaF
             <button
               type="button"
               onClick={() => append(blankItem())}
-              disabled={fields.length >= 50}
               className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-md border border-dashed bg-background px-3 text-sm font-medium transition hover:bg-muted disabled:opacity-50"
             >
               <Plus className="size-4" />

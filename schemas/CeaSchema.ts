@@ -35,7 +35,7 @@ export const CeaFormSchema = z.object({
   feDesignationDv: z.string().max(200),
   /** Staff id; "" = none chosen. */
   requestedById: z.string(),
-  items: z.array(CeaItemFormSchema).max(50, "A form takes up to 50 items"),
+  items: z.array(CeaItemFormSchema),
 });
 
 export type CeaFormValues = z.infer<typeof CeaFormSchema>;
