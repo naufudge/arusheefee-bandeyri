@@ -82,6 +82,7 @@ const docsInclude = {
       status: true,
       date: true,
       gstRate: true,
+      gstMode: true,
       selectedVendor: true,
       section: true,
       budgetBalance: true,
@@ -157,7 +158,7 @@ function summarize(p: WithDocs) {
       qty: it.qty,
       rates: ratesByPosition(pe.vendors, it.quotes),
     }));
-    const comparison = computeComparison(items, pe.vendors, pe.gstRate);
+    const comparison = computeComparison(items, pe.vendors, pe.gstRate, pe.gstMode);
     const chosen = pe.selectedVendor;
     priceEvaluation = {
       id: pe.id,

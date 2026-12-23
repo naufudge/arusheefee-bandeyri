@@ -49,6 +49,7 @@ export async function buildPriceEvalPdf(
     // Set by the budget checker (cleared if the evaluation goes back to draft).
     budgetAvailable: pe.budgetAvailable,
     gstRate: pe.gstRate,
+    gstMode: pe.gstMode,
     vendors: pe.vendors,
     items: pe.items,
     selectedVendor: pe.selectedVendor,

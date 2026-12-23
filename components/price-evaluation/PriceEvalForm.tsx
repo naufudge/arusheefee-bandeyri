@@ -36,6 +36,7 @@ import { glAccountOptions, useGlAccounts } from "@/hooks/use-gl-accounts";
 import { PERMISSIONS } from "@/lib/permissions";
 import {
   DEFAULT_METHOD,
+  GST_MODE_LABEL,
   PE_ROLES,
   VENDOR_COUNT,
   suggestReason,
@@ -76,6 +77,7 @@ function buildDefaults(pe?: PriceEvalDetail): PriceEvalFormValues {
       method: DEFAULT_METHOD,
       glCode: 0,
       budgetBalance: "",
+      gstMode: "SUBTOTAL",
       vendors: Array.from({ length: VENDOR_COUNT }, blankVendor),
       items: [blankItem()],
       selectedVendor: null,
@@ -93,6 +95,7 @@ function buildDefaults(pe?: PriceEvalDetail): PriceEvalFormValues {
     method: pe.method,
     glCode: pe.glAccount.code,
     budgetBalance: numText(pe.budgetBalance),
+    gstMode: pe.gstMode,
     vendors: Array.from({ length: VENDOR_COUNT }, (_, v) => {
       const vendor = pe.vendors[v];
       return vendor
@@ -257,6 +260,7 @@ export function PriceEvalForm({ evaluation, procurementId }: PriceEvalFormProps)
       method: values.method,
       glCode: values.glCode,
       budgetBalance: toNumber(values.budgetBalance),
+      gstMode: values.gstMode,
       vendors: values.vendors.map((v) => ({
         name: v.name.trim(),
         currency: v.currency,
@@ -451,9 +455,39 @@ export function PriceEvalForm({ evaluation, procurementId }: PriceEvalFormProps)
                   Enter each vendor&apos;s unit price in their currency. Totals are in MVR.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span className="size-2 rounded-full bg-emerald-500" /> cheapest for that item
-              </span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <FormField
+                  control={control}
+                  name="gstMode"
+                  render={({ field }) => (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground">GST worked out</span>
+                      <div className="inline-flex rounded-md border bg-background p-0.5" role="radiogroup" aria-label="How GST is worked out">
+                        {(["SUBTOTAL", "PER_ITEM"] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            role="radio"
+                            aria-checked={field.value === mode}
+                            onClick={() => field.onChange(mode)}
+                            className={cn(
+                              "rounded px-2.5 py-1 text-xs font-medium transition",
+                              field.value === mode
+                                ? "bg-foreground text-background"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {GST_MODE_LABEL[mode]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                />
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="size-2 rounded-full bg-emerald-500" /> cheapest for that item
+                </span>
+              </div>
             </div>
             <QuoteMatrix
               gstRate={gstRate}

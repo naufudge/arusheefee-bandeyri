@@ -31,6 +31,7 @@ const peSelect = {
     section: true,
     budgetBalance: true,
     gstRate: true,
+    gstMode: true,
     selectedVendor: true,
     glAccountId: true,
     glAccount: { select: { code: true, longTextEn: true } },

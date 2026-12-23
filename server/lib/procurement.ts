@@ -489,6 +489,7 @@ export async function pvPrefillFrom(
           section: true,
           budgetBalance: true,
           gstRate: true,
+          gstMode: true,
           selectedVendor: true,
           glAccountId: true,
           glAccount: { select: { code: true, longTextEn: true } },
@@ -538,7 +539,7 @@ export async function pvPrefillFrom(
   if (pe && chosen) {
     const items = pe.items.map((it) => ({ qty: it.qty, rates: ratesByPosition(pe.vendors, it.quotes) }));
     const native = pe.vendors.map((v) => ({ ...v, exchangeRate: 1 }));
-    const totals = computeComparison(items, native, pe.gstRate).vendors[chosen.position];
+    const totals = computeComparison(items, native, pe.gstRate, pe.gstMode).vendors[chosen.position];
     if (totals?.quotedAny) peTotal = totals.total;
   }
   const resolved = cea ? resolveCea(cea, pe ? peSource(pe) : null) : null;

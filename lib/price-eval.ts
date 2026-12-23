@@ -46,6 +46,17 @@ export const isPendingStatus = (status: string): status is PendingStatus =>
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+/**
+ * How GST is worked out: once on a vendor's subtotal (after its discount), or
+ * on each item and added up. Quotes differ by a few laari of rounding.
+ */
+export type GstMode = "SUBTOTAL" | "PER_ITEM";
+
+export const GST_MODE_LABEL: Record<GstMode, string> = {
+  SUBTOTAL: "On the subtotal",
+  PER_ITEM: "On each item",
+};
+
 export interface CompareVendor {
   exchangeRate: number;
   chargesGst: boolean;
@@ -90,13 +101,15 @@ export const unitMvr = (rate: number, exchangeRate: number) =>
 /**
  * Line totals, subtotals, discount, GST and totals in MVR for each vendor,
  * plus which vendor is cheapest per item and overall. A vendor's discount
- * comes off its subtotal first; GST is then charged on what's left.
- * `gstRate` and discounts are percentages.
+ * comes off its subtotal first; GST is then charged on what's left, either
+ * once on that or per item (each line less its share of the discount, its
+ * GST rounded, then added up). `gstRate` and discounts are percentages.
  */
 export function computeComparison(
   items: CompareItem[],
   vendors: CompareVendor[],
   gstRate: number,
+  gstMode: GstMode,
 ): Comparison {
   const totals: VendorTotals[] = vendors.map((vendor, v) => {
     const lines = items.map((item) => {
@@ -109,7 +122,11 @@ export function computeComparison(
     const pct = vendor.discountPercent ?? 0;
     const discount = pct > 0 ? round2((subtotal * pct) / 100) : 0;
     const net = round2(subtotal - discount);
-    const gst = vendor.chargesGst ? round2((net * gstRate) / 100) : 0;
+    const gst = !vendor.chargesGst
+      ? 0
+      : gstMode === "PER_ITEM"
+        ? round2(quoted.reduce((sum, line) => sum + lineGst(line, pct, gstRate), 0))
+        : round2((net * gstRate) / 100);
     return {
       lines,
       subtotal,
@@ -139,19 +156,28 @@ export function computeComparison(
   return { vendors: totals, cheapestLine, lowest, highest };
 }
 
+// One line's own GST, rounded to the laari: per-item mode adds these up.
+function lineGst(line: number, discountPct: number, gstRate: number): number {
+  const net = discountPct > 0 ? line - (line * discountPct) / 100 : line;
+  return round2((net * gstRate) / 100);
+}
+
 /**
  * What one MVR line actually costs from a vendor: its share of the vendor's
- * discount comes off, then GST is added if the vendor charges it. Used to
- * prefill an asset's original value from the evaluation.
+ * discount comes off, then GST is added if the vendor charges it (its own
+ * rounded GST in per-item mode). Used to prefill an asset's original value
+ * from the evaluation.
  */
 export function landedLine(
   line: number,
   vendor: CompareVendor,
   gstRate: number,
+  gstMode: GstMode,
 ): number {
   const pct = vendor.discountPercent ?? 0;
   const net = pct > 0 ? line - (line * pct) / 100 : line;
-  const gst = vendor.chargesGst ? (net * gstRate) / 100 : 0;
+  if (!vendor.chargesGst) return round2(net);
+  const gst = gstMode === "PER_ITEM" ? lineGst(line, pct, gstRate) : (net * gstRate) / 100;
   return round2(net + gst);
 }
 

@@ -95,7 +95,7 @@ const PriceEvaluationRegisterPage = () => {
   const rows = useMemo(
     () =>
       (evaluations ?? []).map((pe) => {
-        const comparison = computeComparison(pe.items, pe.vendors, pe.gstRate);
+        const comparison = computeComparison(pe.items, pe.vendors, pe.gstRate, pe.gstMode);
         const chosen = pe.selectedVendor;
         return {
           pe,

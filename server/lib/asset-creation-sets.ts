@@ -35,6 +35,7 @@ export async function createSetsFromEvaluation(db: Db, procurementId: string): P
           status: true,
           selectedVendor: true,
           gstRate: true,
+          gstMode: true,
           glAccountId: true,
           vendors: { orderBy: { position: "asc" } },
           items: { orderBy: { position: "asc" }, include: { quotes: true } },
@@ -64,7 +65,7 @@ export async function createSetsFromEvaluation(db: Db, procurementId: string): P
     }
     return { name: it.name, qty: it.qty, rates };
   });
-  const comparison = computeComparison(items, pe.vendors, pe.gstRate);
+  const comparison = computeComparison(items, pe.vendors, pe.gstRate, pe.gstMode);
   const lines = comparison.vendors[vendor.position]?.lines ?? [];
 
   // One set per item; a whole number of pieces gets a form each (a set holds
@@ -73,7 +74,7 @@ export async function createSetsFromEvaluation(db: Db, procurementId: string): P
   const sets = items.flatMap((item, i) => {
     const line = lines[i];
     if (line == null) return [];
-    const landed = landedLine(line, vendor, pe.gstRate);
+    const landed = landedLine(line, vendor, pe.gstRate, pe.gstMode);
     const pieces = Number.isInteger(item.qty) && item.qty >= 1 ? item.qty : 1;
     const perPiece = round2(landed / pieces);
     const chunks: number[] = [];

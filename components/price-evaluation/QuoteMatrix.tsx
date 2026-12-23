@@ -64,6 +64,7 @@ export function QuoteMatrix({
   const items = useWatch({ control, name: "items" });
   const vendors = useWatch({ control, name: "vendors" });
   const selected = useWatch({ control, name: "selectedVendor" });
+  const gstMode = useWatch({ control, name: "gstMode" });
 
   const comparison = useMemo(
     () =>
@@ -78,8 +79,9 @@ export function QuoteMatrix({
           discountPercent: toNumber(v.discountPercent),
         })),
         gstRate,
+        gstMode,
       ),
-    [items, vendors, gstRate],
+    [items, vendors, gstRate, gstMode],
   );
 
   const vendorName = (v: number) => vendors?.[v]?.name?.trim() || `Vendor ${LETTERS[v]}`;

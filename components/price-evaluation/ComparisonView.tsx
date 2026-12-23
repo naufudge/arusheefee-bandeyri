@@ -4,7 +4,7 @@ import React, { useMemo } from "react";
 import { Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatNumberWithCommas } from "@/utils/helpers";
-import { computeComparison, isDhivehi, unitMvr } from "@/lib/price-eval";
+import { computeComparison, isDhivehi, unitMvr, type GstMode } from "@/lib/price-eval";
 
 const LETTERS = ["A", "B", "C"] as const;
 const money = (n: number) => formatNumberWithCommas(n) ?? "0.00";
@@ -27,6 +27,7 @@ interface ComparisonViewProps {
   vendors: Vendor[];
   items: Item[];
   gstRate: number;
+  gstMode: GstMode;
   selectedVendor: number | null;
 }
 
@@ -34,10 +35,10 @@ interface ComparisonViewProps {
  * Read-only comparison for the detail page: the three totals as bars (the
  * chosen one solid), then the full item-by-vendor table.
  */
-export function ComparisonView({ vendors, items, gstRate, selectedVendor }: ComparisonViewProps) {
+export function ComparisonView({ vendors, items, gstRate, gstMode, selectedVendor }: ComparisonViewProps) {
   const comparison = useMemo(
-    () => computeComparison(items, vendors, gstRate),
-    [items, vendors, gstRate],
+    () => computeComparison(items, vendors, gstRate, gstMode),
+    [items, vendors, gstRate, gstMode],
   );
   const { lowest, highest } = comparison;
   // The discount line only appears when a vendor actually offered one.

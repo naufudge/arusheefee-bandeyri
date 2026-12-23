@@ -686,6 +686,9 @@ model PriceEvaluation {
   // GST % applied to vendors that charge it. Copied from the global setting
   // while the evaluation is a draft; frozen once it's sent.
   gstRate Float
+  // How GST is worked out: once on each vendor's subtotal, or on each item
+  // and added up (the rounding differs).
+  gstMode GstMode @default(SUBTOTAL)
 
   // The chosen vendor (its position, 0–2) and why.
   selectedVendor  Int?
@@ -1421,6 +1424,11 @@ enum AssetCreationStatus {
 
 // SIGNED: the requester signed in the app. COMPLETED: the final copy, signed
 // on paper by the Financial Executive, is uploaded (cea_signed attachments).
+enum GstMode {
+  SUBTOTAL
+  PER_ITEM
+}
+
 enum NeelanKind {
   NEELAN
   DISPOSAL

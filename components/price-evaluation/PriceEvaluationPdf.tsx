@@ -16,6 +16,7 @@ import {
   isDhivehi,
   unitMvr,
   VENDOR_COUNT,
+  type GstMode,
 } from "@/lib/price-eval";
 
 // Dhivehi (Thaana) fonts — shared with the GSR / petty cash / treasury PDFs.
@@ -57,6 +58,7 @@ export interface PriceEvalPdfData {
   budgetBalance: number | null;
   budgetAvailable: boolean | null;
   gstRate: number;
+  gstMode: GstMode;
   vendors: {
     name: string;
     currency: string;
@@ -163,7 +165,7 @@ const Tick: React.FC<{ on: boolean }> = ({ on }) => (
 );
 
 const PriceEvaluationPdf: React.FC<{ data: PriceEvalPdfData }> = ({ data }) => {
-  const comparison = computeComparison(data.items, data.vendors, data.gstRate);
+  const comparison = computeComparison(data.items, data.vendors, data.gstRate, data.gstMode);
   const minRows = data.minRows ?? 4;
   const rows = [
     ...data.items.map((it, i) => ({ item: it, index: i })),

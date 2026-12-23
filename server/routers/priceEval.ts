@@ -536,7 +536,7 @@ function sendProblem(pe: Shaped, gstRate: number): string | null {
 
   if (pe.items.length === 0) return "Add at least one item before sending.";
 
-  const comparison = computeComparison(pe.items, pe.vendors, gstRate);
+  const comparison = computeComparison(pe.items, pe.vendors, gstRate, pe.gstMode);
   // Prices need a vendor name. A named vendor without prices was asked but
   // didn't quote, so staff don't have to type 0 against every item.
   for (const [v, vendor] of pe.vendors.entries()) {

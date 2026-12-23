@@ -427,7 +427,7 @@ export const approvalsRouter = router({
         }
         return { qty: it.qty, rates };
       });
-      const comparison = computeComparison(items, pe.vendors, pe.gstRate);
+      const comparison = computeComparison(items, pe.vendors, pe.gstRate, pe.gstMode);
       const chosen = pe.selectedVendor;
       return {
         evalNum: pe.evalNum,

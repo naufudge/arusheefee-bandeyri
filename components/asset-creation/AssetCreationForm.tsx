@@ -236,11 +236,11 @@ export function AssetCreationForm({ assetCreation, source, procurementId }: Asse
     if (!pe || pe.selectedVendor == null) return [];
     const chosen = pe.selectedVendor;
     const vendor = pe.vendors[chosen];
-    const comparison = computeComparison(pe.items, pe.vendors, pe.gstRate);
+    const comparison = computeComparison(pe.items, pe.vendors, pe.gstRate, pe.gstMode);
     return pe.items.flatMap((it, i) => {
       const line = comparison.vendors[chosen]?.lines[i];
       if (line == null || !vendor) return [];
-      const landed = landedLine(line, vendor, pe.gstRate);
+      const landed = landedLine(line, vendor, pe.gstRate, pe.gstMode);
       return [{ index: i, name: it.name, qty: it.qty, landed, unit: landed / it.qty }];
     });
   }, [pe]);

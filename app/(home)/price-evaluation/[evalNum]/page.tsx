@@ -55,7 +55,7 @@ const PriceEvaluationDetailPage = ({ params }: { params: Promise<{ evalNum: stri
   });
 
   const comparison = useMemo(
-    () => (pe ? computeComparison(pe.items, pe.vendors, pe.gstRate) : null),
+    () => (pe ? computeComparison(pe.items, pe.vendors, pe.gstRate, pe.gstMode) : null),
     [pe],
   );
 
@@ -230,6 +230,7 @@ const PriceEvaluationDetailPage = ({ params }: { params: Promise<{ evalNum: stri
                   vendors={pe.vendors}
                   items={pe.items}
                   gstRate={pe.gstRate}
+                  gstMode={pe.gstMode}
                   selectedVendor={pe.selectedVendor}
                 />
               </section>

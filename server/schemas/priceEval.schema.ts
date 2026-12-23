@@ -33,6 +33,8 @@ const priceEvalFields = {
   // confirms or corrects it when they sign (see `budgetCheckSchema`).
   budgetBalance: z.coerce.number().optional().nullable(),
 
+  // GST once on each vendor's subtotal, or on each item and added up.
+  gstMode: z.enum(["SUBTOTAL", "PER_ITEM"]).default("SUBTOTAL"),
   vendors: z.array(priceEvalVendorSchema).length(VENDOR_COUNT),
   items: z.array(priceEvalItemSchema).min(1, "Add at least one item"),
 

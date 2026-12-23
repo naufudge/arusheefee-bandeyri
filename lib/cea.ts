@@ -6,6 +6,7 @@ import {
   landedLine,
   ratesByPosition,
   type CompareVendor,
+  type GstMode,
 } from "@/lib/price-eval";
 
 /** CEA numbers, e.g. "(FRM)433-CA/433/2026/189". */
@@ -52,6 +53,7 @@ interface PeWithQuotes {
   section: string;
   budgetBalance: number | null;
   gstRate: number;
+  gstMode: GstMode;
   selectedVendor: number | null;
   glAccountId: number;
   glAccount: { code: number; longTextEn: string };
@@ -63,7 +65,7 @@ export function peSource(pe: PeWithQuotes): CeaPeSource {
   const items = pe.items.map((it) => ({ qty: it.qty, rates: ratesByPosition(pe.vendors, it.quotes) }));
   const chosen = pe.selectedVendor;
   const vendor = chosen != null ? pe.vendors[chosen] : undefined;
-  const lines = chosen != null ? computeComparison(items, pe.vendors, pe.gstRate).vendors[chosen]?.lines : undefined;
+  const lines = chosen != null ? computeComparison(items, pe.vendors, pe.gstRate, pe.gstMode).vendors[chosen]?.lines : undefined;
   return {
     evalNum: pe.evalNum,
     section: pe.section,
@@ -75,7 +77,7 @@ export function peSource(pe: PeWithQuotes): CeaPeSource {
       return {
         description: it.name,
         qty: it.qty,
-        cost: vendor && line != null ? landedLine(line, vendor, pe.gstRate) : null,
+        cost: vendor && line != null ? landedLine(line, vendor, pe.gstRate, pe.gstMode) : null,
       };
     }),
   };

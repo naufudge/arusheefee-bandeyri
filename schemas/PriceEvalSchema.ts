@@ -42,6 +42,7 @@ export const PriceEvalFormSchema = z.object({
   method: z.string().trim().min(1, "Enter how prices were evaluated"),
   glCode: z.number().int().gt(100000, "Select a budget code"),
   budgetBalance: blankOrNumber("Enter a number"),
+  gstMode: z.enum(["SUBTOTAL", "PER_ITEM"]),
   vendors: z
     .array(
       z.object({
