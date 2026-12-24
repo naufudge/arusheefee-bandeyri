@@ -207,17 +207,33 @@ export async function POST(request: NextRequest) {
           // Guarded: it may have joined a neelan form or been disposed since.
           const old = await tx.asset.findUnique({
             where: { assetNum: entry.num },
-            select: { id: true, isDeleted: true, neelanItem: { select: { id: true } } },
+            select: { id: true, isDeleted: true, presentLocation: true, neelanItem: { select: { id: true } } },
           });
           if (old?.isDeleted || old?.neelanItem) throw new Error("It's on a neelan form or removed from the register.");
+          // The delete cascades to its location history, so it's copied first.
+          const history = old ? await tx.assetLocationChange.findMany({ where: { assetId: old.id } }) : [];
           await tx.asset.delete({ where: { assetNum: entry.num } });
           const created = await tx.asset.create({ data: entry.data });
-          // Its photos follow it to the new row.
           if (old) {
+            // Its photos and history follow it to the new row.
             await tx.attachment.updateMany({
               where: { reference_type: ASSET_PHOTO_FILE_TYPE, reference_id: old.id },
               data: { reference_id: created.id },
             });
+            await tx.assetLocationChange.createMany({ data: history.map((h) => ({ ...h, assetId: created.id })) });
+            const from = old.presentLocation?.trim() || null;
+            const to = created.presentLocation?.trim() || null;
+            if (to && to !== from) {
+              await tx.assetLocationChange.create({
+                data: {
+                  assetId: created.id,
+                  fromLocation: from,
+                  toLocation: to,
+                  note: "Changed by an asset register import.",
+                  changedById: session.user.id,
+                },
+              });
+            }
           }
           return;
         }

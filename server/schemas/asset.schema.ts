@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadedAtSchema } from "../lib/edit-guard";
+import { MOVE_ASSETS_MAX } from "@/lib/assets";
 
 // Create Asset schema. Only assetNum / assetName / category are required; the
 // rest are blank or "-" in much of the source register, so they're optional.
@@ -35,8 +36,26 @@ export const createAssetSchema = assetFieldsSchema.extend({
 });
 
 // Update mirrors create's fields. assetNum is the key and is not changed on
-// update; the procurement link is managed from the procurement page.
-export const updateAssetSchema = assetFieldsSchema.extend({ loadedAt: loadedAtSchema });
+// update; the procurement link is managed from the procurement page, and the
+// locations only through `move`, so every move is logged.
+export const updateAssetSchema = assetFieldsSchema
+  .omit({ previousLocation: true, presentLocation: true })
+  .extend({ loadedAt: loadedAtSchema });
+
+// Moving one or more assets: each one's present location becomes its previous
+// one. Each carries the version its dialog opened at.
+export const moveAssetSchema = z.object({
+  assets: z
+    .array(z.object({ assetNum: z.string().min(1).max(100), loadedAt: loadedAtSchema }))
+    .min(1)
+    .max(MOVE_ASSETS_MAX, `Move up to ${MOVE_ASSETS_MAX} assets at a time.`)
+    .refine((list) => new Set(list.map((a) => a.assetNum)).size === list.length, "An asset is listed twice."),
+  toLocation: z
+    .string()
+    .transform((s) => s.trim().replace(/\s+/g, " "))
+    .pipe(z.string().min(1, "Enter the new location.").max(200)),
+  note: z.string().trim().max(500).optional().nullable(),
+});
 
 export const getAssetByNumSchema = z.object({
   assetNum: z.string().min(1),
@@ -63,5 +82,6 @@ export const nextItemSchema = z.object({
 export type CreateAssetInput = z.infer<typeof createAssetSchema>;
 export type NextItemInput = z.infer<typeof nextItemSchema>;
 export type UpdateAssetInput = z.infer<typeof updateAssetSchema>;
+export type MoveAssetInput = z.infer<typeof moveAssetSchema>;
 export type GetAssetByNumInput = z.infer<typeof getAssetByNumSchema>;
 export type DeleteAssetInput = z.infer<typeof deleteAssetSchema>;

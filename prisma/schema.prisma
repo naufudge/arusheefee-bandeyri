@@ -108,6 +108,9 @@ model Staff {
   completedNeelanForms NeelanForm[] @relation("NeelanCompletedBy")
   rejectedNeelanForms  NeelanForm[] @relation("NeelanRejectedBy")
 
+  // Asset moves this staff member recorded
+  assetLocationChanges AssetLocationChange[] @relation("AssetLocationChangedBy")
+
   // Approval timeline: every event this staff member triggered
   // (sent/verified/authorised/rejected) across PVs and petty cash.
   approvalEvents ApprovalEvent[] @relation("ApprovalActor")
@@ -843,6 +846,9 @@ model Asset {
   // The neelan form it's on, if any (one at a time).
   neelanItem NeelanItem?
 
+  // Every change of presentLocation after registration (asset.move).
+  locationChanges AssetLocationChange[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -853,6 +859,25 @@ model Asset {
   @@index([procurementId])
   @@index([assetCreationFormId])
   @@map("assets")
+}
+
+// One move of an asset: its present location before and after, who moved it.
+// The asset's previousLocation is the latest row's fromLocation.
+model AssetLocationChange {
+  id           String  @id @default(cuid())
+  assetId      String
+  asset        Asset   @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  fromLocation String?
+  toLocation   String
+  note         String?
+
+  changedById String
+  changedBy   Staff  @relation("AssetLocationChangedBy", fields: [changedById], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([assetId, createdAt])
+  @@map("asset_location_changes")
 }
 
 // ----- Asset creation (SAP Asset Master Data Creation Form) -----

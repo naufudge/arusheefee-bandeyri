@@ -4,7 +4,7 @@ import React from "react";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { Loader2, Save } from "lucide-react";
+import { Loader2, MapPin, Save } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -116,6 +116,16 @@ const Section: React.FC<{
   </section>
 );
 
+// A location shown on the edit form; it changes through Update location.
+const ReadOnlyField: React.FC<{ label: string; value?: string | null }> = ({ label, value }) => (
+  <div className="grid gap-2">
+    <span className="text-sm font-medium">{label}</span>
+    <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm">
+      <span className={`truncate ${value ? "" : "text-muted-foreground"}`}>{value || "—"}</span>
+    </div>
+  </div>
+);
+
 const AssetForm: React.FC<AssetFormProps> = ({ asset, procurementId }) => {
   const router = useRouter();
   const trpc = useTRPC();
@@ -199,8 +209,6 @@ const AssetForm: React.FC<AssetFormProps> = ({ asset, procurementId }) => {
       modelNum: clean(values.modelNum),
       manufacturerId: clean(values.manufacturerId),
       classification: clean(values.classification),
-      previousLocation: clean(values.previousLocation),
-      presentLocation: clean(values.presentLocation),
       date: derivedDate,
       datePrecision: values.datePrecision,
       price: values.price && values.price.trim() !== "" ? Number(values.price) : null,
@@ -210,10 +218,17 @@ const AssetForm: React.FC<AssetFormProps> = ({ asset, procurementId }) => {
       assetType: leafType !== "" ? leafType : null,
     };
 
+    // Locations are set here only on create; later they change through
+    // Update location, which logs each move.
     if (isEdit && loadedAt) {
       updateMutation.mutate({ ...payload, loadedAt });
     } else {
-      createMutation.mutate({ ...payload, procurementId: procurementId ?? null });
+      createMutation.mutate({
+        ...payload,
+        previousLocation: clean(values.previousLocation),
+        presentLocation: clean(values.presentLocation),
+        procurementId: procurementId ?? null,
+      });
     }
   };
 
@@ -329,32 +344,46 @@ const AssetForm: React.FC<AssetFormProps> = ({ asset, procurementId }) => {
           description="Where the asset has been, where it is now, and its condition."
         >
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField
-              control={form.control}
-              name="previousLocation"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Previous Location</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Previous location" {...field} value={field.value ?? ""} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="presentLocation"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Present Location</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Present location" {...field} value={field.value ?? ""} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {isEdit ? (
+              <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
+                <ReadOnlyField label="Previous Location" value={asset?.previousLocation} />
+                <ReadOnlyField label="Present Location" value={asset?.presentLocation} />
+                <p className="-mt-2 flex items-start gap-1.5 text-[11px] text-muted-foreground sm:col-span-2">
+                  <MapPin className="mt-px size-3 shrink-0" />
+                  Change the location with Update location on the asset&apos;s page or in the register, so each move is
+                  logged.
+                </p>
+              </div>
+            ) : (
+              <>
+                <FormField
+                  control={form.control}
+                  name="previousLocation"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Previous Location</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Previous location" {...field} value={field.value ?? ""} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="presentLocation"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Present Location</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Present location" {...field} value={field.value ?? ""} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </>
+            )}
             <FormField
               control={form.control}
               name="condition"

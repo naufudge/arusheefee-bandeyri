@@ -7,16 +7,20 @@ import {
   getAssetByNumSchema,
   deleteAssetSchema,
   nextItemSchema,
+  moveAssetSchema,
 } from "../schemas/asset.schema";
 import { nextAssetItem } from "../lib/assetNumbers";
 import { photosByAsset } from "../lib/asset-photos";
-import { assertUnchangedSince } from "../lib/edit-guard";
+import { assertAllUnchangedSince, assertUnchangedSince } from "../lib/edit-guard";
 import { ACTIVE_ASSET, ASSET_PHOTO_FILE_TYPE } from "@/lib/assets";
 import { hasAnyPermission } from "@/lib/permissions";
 import { deleteFile } from "@/lib/sharepoint";
 
 // The neelan form an asset is on, for the register's highlight.
 const neelanOf = { select: { form: { select: { num: true, kind: true, status: true } } } } as const;
+
+// A bulk move of up to MOVE_ASSETS_MAX assets.
+const MOVE_TX_OPTIONS = { timeout: 30000 } as const;
 
 export const assetRouter = router({
   // Every asset still in the register (filtered client-side on the register,
@@ -93,6 +97,17 @@ export const assetRouter = router({
           // The asset creation form it was registered from, if any.
           assetCreationForm: { select: { formNum: true } },
           neelanItem: neelanOf,
+          locationChanges: {
+            orderBy: { createdAt: "desc" },
+            select: {
+              id: true,
+              fromLocation: true,
+              toLocation: true,
+              note: true,
+              createdAt: true,
+              changedBy: { select: { name: true } },
+            },
+          },
         },
       });
       if (!asset) {
@@ -153,6 +168,80 @@ export const assetRouter = router({
         return tx.asset.update({ where: { id: exists.id }, data });
       });
     }),
+
+  // Moves one or more assets, all or none: each one's present location becomes
+  // its previous one, and each move is logged. Assets already there are left
+  // alone; refused if any other changed after the dialog opened.
+  move: permissionProcedure("asset:update")
+    .input(moveAssetSchema)
+    .mutation(async ({ ctx, input }) => {
+      const { toLocation } = input;
+      const loadedAt = new Map(input.assets.map((a) => [a.assetNum, a.loadedAt]));
+      return ctx.prisma.$transaction(async (tx) => {
+        const found = await tx.asset.findMany({
+          where: { assetNum: { in: [...loadedAt.keys()] }, ...ACTIVE_ASSET },
+          select: { id: true, assetNum: true, presentLocation: true },
+        });
+        const missing = [...loadedAt.keys()].filter((n) => !found.some((f) => f.assetNum === n));
+        if (missing.length) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: `${missing.length === 1 ? "Asset" : "Assets"} ${missing.join(", ")} not found, or removed from the register.`,
+          });
+        }
+        const fromOf = (a: { presentLocation: string | null }) => a.presentLocation?.trim() || null;
+        const already = found.filter((a) => fromOf(a) === toLocation);
+        const moving = found.filter((a) => fromOf(a) !== toLocation);
+        if (moving.length === 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              found.length === 1
+                ? `Asset ${found[0].assetNum} is already at ${toLocation}.`
+                : `All ${found.length} assets are already at ${toLocation}.`,
+          });
+        }
+        await assertAllUnchangedSince(
+          tx.asset,
+          moving.map((a) => ({ id: a.id, loadedAt: loadedAt.get(a.assetNum)!, what: `asset ${a.assetNum}` })),
+          ACTIVE_ASSET,
+        );
+        // Unchanged since the dialog opened, so the locations read above are
+        // current. One update per starting location.
+        const byFrom = new Map<string | null, string[]>();
+        for (const a of moving) byFrom.set(fromOf(a), [...(byFrom.get(fromOf(a)) ?? []), a.id]);
+        for (const [from, ids] of byFrom) {
+          await tx.asset.updateMany({
+            where: { id: { in: ids } },
+            // With no present location on record, the older previous one is kept.
+            data: from ? { presentLocation: toLocation, previousLocation: from } : { presentLocation: toLocation },
+          });
+        }
+        await tx.assetLocationChange.createMany({
+          data: moving.map((a) => ({
+            assetId: a.id,
+            fromLocation: fromOf(a),
+            toLocation,
+            note: input.note || null,
+            changedById: ctx.session.user.id,
+          })),
+        });
+        return { moved: moving.map((a) => a.assetNum), already: already.map((a) => a.assetNum), presentLocation: toLocation };
+      }, MOVE_TX_OPTIONS);
+    }),
+
+  // Locations already in use, suggested when moving an asset.
+  locations: permissionProcedure("asset:update").query(async ({ ctx }) => {
+    const rows = await ctx.prisma.asset.findMany({
+      where: ACTIVE_ASSET,
+      select: { presentLocation: true, previousLocation: true },
+    });
+    const names = new Set<string>();
+    for (const r of rows) {
+      for (const l of [r.presentLocation, r.previousLocation]) if (l?.trim()) names.add(l.trim());
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }),
 
   // Not while it's on a neelan form (that form keeps it) or once disposed.
   // Its photos go with it; their SharePoint files after commit.

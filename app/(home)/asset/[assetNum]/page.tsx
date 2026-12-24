@@ -38,6 +38,8 @@ import { getCategoryNumber } from "@/lib/constants/assetCategories";
 import { formatNumberWithCommas } from "@/utils/helpers";
 import AssetQrCode from "@/components/asset/AssetQrCode";
 import { AssetPhotos } from "@/components/asset/AssetPhotos";
+import { UpdateLocationDialog } from "@/components/asset/MoveAssetsDialog";
+import { LocationHistory } from "@/components/asset/LocationHistory";
 import { NEELAN_KIND_LABEL, NEELAN_STATUS_LABEL, neelanPhotosLocked } from "@/lib/neelan";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -163,6 +165,21 @@ const AssetDetailPage = ({
               <ChevronLeft className="size-4" />
               <span className="hidden sm:inline">Back</span>
             </button>
+            {asset && canUpdate && (
+              <UpdateLocationDialog
+                asset={asset}
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="Update location"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium transition hover:bg-muted"
+                  >
+                    <MapPin className="size-4" />
+                    <span className="hidden sm:inline">Update location</span>
+                  </button>
+                }
+              />
+            )}
             {asset && canUpdate && (
               <Link
                 href={`/asset/edit/${encodeURIComponent(assetNum)}`}
@@ -293,86 +310,89 @@ const AssetDetailPage = ({
               </Link>
             )}
 
-            {/* Details */}
-            <section className="rounded-md border bg-card lg:col-span-2">
-              <header className="border-b px-4 py-3 sm:px-5">
-                <h2 className="text-sm font-semibold">Details</h2>
-              </header>
-              <dl>
-                <DetailRow label="Asset Number" value={asset.assetNum} mono />
-                <DetailRow label="SAP Asset No." value={asset.SAPassetNum} mono />
-                <DetailRow label="Asset Name" value={asset.assetName} />
-                <DetailRow label="Model Number" value={asset.modelNum} />
-                <DetailRow label="Manufacturer ID" value={asset.manufacturerId} />
-                <DetailRow
-                  label="Classification"
-                  value={asset.classification}
-                  mono
-                />
-                <DetailRow
-                  label="Category"
-                  value={
-                    <span className="flex flex-wrap items-baseline gap-2">
-                      <span>{asset.category}</span>
-                      {categoryNumber !== undefined && (
-                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                          #{categoryNumber}
+            {/* Details and where it has been */}
+            <div className="space-y-4 sm:space-y-6 lg:col-span-2">
+              <section className="rounded-md border bg-card">
+                <header className="border-b px-4 py-3 sm:px-5">
+                  <h2 className="text-sm font-semibold">Details</h2>
+                </header>
+                <dl>
+                  <DetailRow label="Asset Number" value={asset.assetNum} mono />
+                  <DetailRow label="SAP Asset No." value={asset.SAPassetNum} mono />
+                  <DetailRow label="Asset Name" value={asset.assetName} />
+                  <DetailRow label="Model Number" value={asset.modelNum} />
+                  <DetailRow label="Manufacturer ID" value={asset.manufacturerId} />
+                  <DetailRow
+                    label="Classification"
+                    value={asset.classification}
+                    mono
+                  />
+                  <DetailRow
+                    label="Category"
+                    value={
+                      <span className="flex flex-wrap items-baseline gap-2">
+                        <span>{asset.category}</span>
+                        {categoryNumber !== undefined && (
+                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                            #{categoryNumber}
+                          </span>
+                        )}
+                      </span>
+                    }
+                  />
+                  <DetailRow
+                    label="Subcategory"
+                    value={
+                      asset.subcategory ? (
+                        <span className="flex flex-wrap items-baseline gap-2">
+                          <span>{asset.subcategory}</span>
+                          {subcategoryNumber !== undefined && (
+                            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                              #{subcategoryNumber}
+                            </span>
+                          )}
                         </span>
-                      )}
-                    </span>
-                  }
-                />
-                <DetailRow
-                  label="Subcategory"
-                  value={
-                    asset.subcategory ? (
-                      <span className="flex flex-wrap items-baseline gap-2">
-                        <span>{asset.subcategory}</span>
-                        {subcategoryNumber !== undefined && (
-                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                            #{subcategoryNumber}
-                          </span>
-                        )}
-                      </span>
-                    ) : null
-                  }
-                />
-                <DetailRow
-                  label="Type"
-                  value={
-                    asset.assetType ? (
-                      <span className="flex flex-wrap items-baseline gap-2">
-                        <span>{asset.assetType}</span>
-                        {typeNumber !== undefined && (
-                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                            #{typeNumber}
-                          </span>
-                        )}
-                      </span>
-                    ) : null
-                  }
-                />
-                <DetailRow
-                  label="Previous Location"
-                  value={asset.previousLocation}
-                />
-                <DetailRow
-                  label="Present Location"
-                  value={asset.presentLocation}
-                />
-                <DetailRow label="Acquired" value={formatAcquired(asset)} mono />
-                <DetailRow
-                  label="Price"
-                  value={
-                    asset.price != null
-                      ? `MVR ${formatNumberWithCommas(asset.price)}`
-                      : null
-                  }
-                  mono
-                />
-                <DetailRow label="Condition" value={asset.condition} />
-              </dl>
-            </section>
+                      ) : null
+                    }
+                  />
+                  <DetailRow
+                    label="Type"
+                    value={
+                      asset.assetType ? (
+                        <span className="flex flex-wrap items-baseline gap-2">
+                          <span>{asset.assetType}</span>
+                          {typeNumber !== undefined && (
+                            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                              #{typeNumber}
+                            </span>
+                          )}
+                        </span>
+                      ) : null
+                    }
+                  />
+                  <DetailRow
+                    label="Previous Location"
+                    value={asset.previousLocation}
+                  />
+                  <DetailRow
+                    label="Present Location"
+                    value={asset.presentLocation}
+                  />
+                  <DetailRow label="Acquired" value={formatAcquired(asset)} mono />
+                  <DetailRow
+                    label="Price"
+                    value={
+                      asset.price != null
+                        ? `MVR ${formatNumberWithCommas(asset.price)}`
+                        : null
+                    }
+                    mono
+                  />
+                  <DetailRow label="Condition" value={asset.condition} />
+                </dl>
+              </section>
+              <LocationHistory presentLocation={asset.presentLocation} changes={asset.locationChanges} />
+            </div>
 
             {/* QR and photos */}
             <aside className="space-y-4 sm:space-y-6 lg:col-span-1">
