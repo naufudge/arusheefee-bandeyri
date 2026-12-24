@@ -127,6 +127,8 @@ const AssetForm: React.FC<AssetFormProps> = ({ asset, procurementId }) => {
     resolver: zodResolver(AssetSchema),
     defaultValues: buildDefaults(asset),
   });
+  // The version the form was opened at: a save after someone else's is refused.
+  const [loadedAt] = React.useState<string | undefined>(() => asset?.updatedAt);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: trpc.asset.list.queryKey() });
@@ -208,8 +210,8 @@ const AssetForm: React.FC<AssetFormProps> = ({ asset, procurementId }) => {
       assetType: leafType !== "" ? leafType : null,
     };
 
-    if (isEdit) {
-      updateMutation.mutate(payload);
+    if (isEdit && loadedAt) {
+      updateMutation.mutate({ ...payload, loadedAt });
     } else {
       createMutation.mutate({ ...payload, procurementId: procurementId ?? null });
     }

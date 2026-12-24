@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 import {
   FIYES_FORM_CODES,
   carryKey,
@@ -124,8 +125,8 @@ export const createFiyesSchema = z.discriminatedUnion("kind", [
 
 // The period (and so the set) can't change once a return exists.
 export const updateFiyesSchema = z.discriminatedUnion("kind", [
-  z.object({ ...monthlyFields, ...fiyesPeriodSchema.shape }).strict(),
-  z.object({ ...yearlyFields, ...fiyesPeriodSchema.shape }).strict(),
+  z.object({ ...monthlyFields, ...fiyesPeriodSchema.shape, loadedAt: loadedAtSchema }).strict(),
+  z.object({ ...yearlyFields, ...fiyesPeriodSchema.shape, loadedAt: loadedAtSchema }).strict(),
 ]);
 
 export const rejectFiyesSchema = fiyesPeriodSchema.extend({

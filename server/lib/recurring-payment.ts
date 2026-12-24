@@ -238,7 +238,8 @@ export async function recurringBundleDocs(
  * last agreement gone, its end date goes too (a new one gets its own).
  */
 export async function agreementFileRemoved(tx: Tx, recurringPaymentId: string) {
-  await tx.recurringPayment.updateMany({ where: { id: recurringPaymentId }, data: { updatedAt: new Date() } });
+  // A row lock that leaves updatedAt alone: a file isn't an edit of the record.
+  await tx.$queryRaw`SELECT 1 FROM "recurring_payments" WHERE "id" = ${recurringPaymentId} FOR UPDATE`;
   const left = await tx.attachment.count({
     where: { reference_id: recurringPaymentId, reference_type: RECURRING_FILE_TYPES.agreement },
   });

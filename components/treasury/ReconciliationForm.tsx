@@ -132,6 +132,8 @@ const ReconciliationForm: React.FC<ReconciliationFormProps> = ({ recon }) => {
     resolver: zodResolver(ReconciliationSchema),
     defaultValues: buildDefaults(recon),
   });
+  // The version the form was opened at: a save after someone else's is refused.
+  const [loadedAt] = useState<string | undefined>(() => recon?.updatedAt);
   const control = form.control;
   const setValue = form.setValue;
   const getValues = form.getValues;
@@ -296,7 +298,7 @@ const ReconciliationForm: React.FC<ReconciliationFormProps> = ({ recon }) => {
       authorizedById: findStaffId(values.authorizedBy?.name),
     };
     if (!recon) createMutation.mutate(payload);
-    else updateMutation.mutate(payload);
+    else if (loadedAt) updateMutation.mutate({ ...payload, loadedAt });
   };
 
   const grandTotal =

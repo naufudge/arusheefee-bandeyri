@@ -12,6 +12,7 @@ import {
 import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getAssetCoding, getOfficeStamp } from "../lib/settings";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { assertProcurementSlot } from "../lib/procurement";
 import { deleteFile } from "@/lib/sharepoint";
 import { CEA_SIGNED_FILE_TYPE } from "@/lib/procurement";
@@ -236,7 +237,7 @@ export const ceaRouter = router({
   update: permissionProcedure("cea:update")
     .input(updateCeaSchema)
     .mutation(async ({ ctx, input }) => {
-      const { ceaNum, ...fields } = input;
+      const { ceaNum, loadedAt, ...fields } = input;
       const existing = await findOr404(ctx.prisma, ceaNum);
       if (existing.status !== "DRAFT" && !ctx.session.permissions?.includes("cea:edit_locked")) {
         throw new TRPCError({
@@ -261,6 +262,7 @@ export const ceaRouter = router({
       const values = await storedValues(ctx.prisma, fields, pe);
 
       await ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.capitalExpenditure, { id: existing.id }, loadedAt, "CEA form");
         await tx.capitalExpenditure.update({
           where: { id: existing.id },
           data: {

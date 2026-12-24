@@ -13,6 +13,7 @@ import {
 import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
 import { getAssetCoding, getOfficeStamp, getParentMinistry } from "../lib/settings";
 import { photosByAsset, type AssetPhoto } from "../lib/asset-photos";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { hasPermission } from "@/lib/permissions";
 import { deleteFile } from "@/lib/sharepoint";
 import { ASSET_PHOTO_FILE_TYPE } from "@/lib/assets";
@@ -258,7 +259,7 @@ export const neelanRouter = router({
   update: permissionProcedure("neelan:update")
     .input(updateNeelanSchema)
     .mutation(async ({ ctx, input }) => {
-      const { items, num, lotNumber, ...fields } = input;
+      const { items, num, lotNumber, loadedAt, ...fields } = input;
       const form = await findOr404(ctx.prisma, num);
       if (form.status !== "DRAFT") {
         throw new TRPCError({ code: "FORBIDDEN", message: "Only a draft form can be edited. Call it back first." });
@@ -266,6 +267,7 @@ export const neelanRouter = router({
       const header = await headerValues(ctx.prisma);
       await catchTakenAsset(() =>
         ctx.prisma.$transaction(async (tx) => {
+          await assertUnchangedSince(tx.neelanForm, { id: form.id }, loadedAt, "neelan form");
           const { count } = await tx.neelanForm.updateMany({
             where: { id: form.id, status: "DRAFT" },
             data: { lotNumber: lotNumber || null, ...fields, ...header },

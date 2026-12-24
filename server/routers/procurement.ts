@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { Prisma, type PrismaClient, type StockMovementKind } from "@prisma/client";
 import { router, permissionProcedure } from "../trpc";
 import {
@@ -504,14 +505,17 @@ export const procurementRouter = router({
           });
         }
       }
-      await ctx.prisma.procurement.update({
-        where: { id: input.id },
-        data: {
-          title: input.title,
-          notes: input.notes?.trim() || null,
-          isAsset: input.isAsset,
-          isStock: input.isStock,
-        },
+      await ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.procurement, { id: input.id }, input.loadedAt, "procurement");
+        await tx.procurement.update({
+          where: { id: input.id },
+          data: {
+            title: input.title,
+            notes: input.notes?.trim() || null,
+            isAsset: input.isAsset,
+            isStock: input.isStock,
+          },
+        });
       });
       return { id: input.id };
     }),

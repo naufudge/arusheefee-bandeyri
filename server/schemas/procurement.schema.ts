@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 import { PROCUREMENT_DOC_TYPES } from "@/lib/procurement";
 import { receiptLinesSchema } from "./stock.schema";
 
@@ -21,6 +22,7 @@ export const createProcurementSchema = z.object(fields);
 export const updateProcurementSchema = z.object({
   id: z.string().min(1),
   ...fields,
+  loadedAt: loadedAtSchema,
 });
 
 export const procurementIdSchema = z.object({ id: z.string().min(1) });

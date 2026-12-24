@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { docsSourceSchema } from "./pv.schema";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 // Line item on a GSR form
 export const gsrItemSchema = z.object({
@@ -41,7 +42,7 @@ export const createGsrSchema = gsrFieldsSchema.extend({
 
 // Update GSR schema - same fields (a GSR's procurement is changed from the
 // procurement page, not by editing the form).
-export const updateGsrSchema = gsrFieldsSchema;
+export const updateGsrSchema = gsrFieldsSchema.extend({ loadedAt: loadedAtSchema });
 
 // Get GSR by gsrFormNum
 export const getGsrByNumSchema = z.object({

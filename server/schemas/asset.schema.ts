@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 // Create Asset schema. Only assetNum / assetName / category are required; the
 // rest are blank or "-" in much of the source register, so they're optional.
@@ -35,7 +36,7 @@ export const createAssetSchema = assetFieldsSchema.extend({
 
 // Update mirrors create's fields. assetNum is the key and is not changed on
 // update; the procurement link is managed from the procurement page.
-export const updateAssetSchema = assetFieldsSchema;
+export const updateAssetSchema = assetFieldsSchema.extend({ loadedAt: loadedAtSchema });
 
 export const getAssetByNumSchema = z.object({
   assetNum: z.string().min(1),

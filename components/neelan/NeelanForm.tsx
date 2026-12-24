@@ -104,8 +104,10 @@ export function NeelanForm({ form: existing, feDefaults }: { form?: NeelanDetail
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  // Built once: the form keeps the user's edits if the queries refetch.
+  // Built once: the form keeps the user's edits if the queries refetch. The
+  // version it was opened at goes with the save, so a stale save is refused.
   const [defaults] = useState(() => buildDefaults(existing, feDefaults));
+  const [loadedAt] = useState(() => existing?.updatedAt);
   const form = useForm<NeelanFormValues>({ resolver: zodResolver(NeelanFormSchema), defaultValues: defaults });
   const { control, setValue, getValues } = form;
   const { fields, append, remove } = useFieldArray({ control, name: "items", keyName: "key" });
@@ -174,7 +176,7 @@ export function NeelanForm({ form: existing, feDefaults }: { form?: NeelanDetail
       sentById: values.sentById || null,
       items: values.items.map((it) => ({ assetId: it.assetId, nameDv: it.nameDv.trim(), reason: it.reason.trim() })),
     };
-    if (existing) updateMutation.mutate({ num: existing.num, ...payload });
+    if (existing && loadedAt) updateMutation.mutate({ num: existing.num, loadedAt, ...payload });
     else createMutation.mutate({ num: values.num.trim(), ...payload });
   };
 

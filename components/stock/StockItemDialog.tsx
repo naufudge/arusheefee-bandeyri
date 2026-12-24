@@ -17,7 +17,7 @@ export function StockItemDialog({
   item,
 }: {
   trigger: React.ReactNode;
-  item?: { id: string; name: string; reorderLevel: number | null };
+  item?: { id: string; name: string; reorderLevel: number | null; updatedAt: string };
 }) {
   const isEdit = Boolean(item);
   const router = useRouter();
@@ -28,10 +28,13 @@ export function StockItemDialog({
   const [name, setName] = useState("");
   const [reorder, setReorder] = useState("");
   const [opening, setOpening] = useState("");
+  // The version the dialog opened at: a save after someone else's is refused.
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
 
   function onOpenChange(next: boolean) {
     if (next) {
       setName(item?.name ?? "");
+      setLoadedAt(item?.updatedAt ?? null);
       setReorder(item?.reorderLevel != null ? String(item.reorderLevel) : "");
       setOpening("");
     }
@@ -73,7 +76,8 @@ export function StockItemDialog({
     const reorderLevel = reorder.trim() === "" ? null : whole(reorder);
     if (reorder.trim() !== "" && reorderLevel === null) return toast({ title: "Reorder level must be a whole number" });
     if (item) {
-      updateMutation.mutate({ id: item.id, name: name.trim(), reorderLevel });
+      if (!loadedAt) return;
+      updateMutation.mutate({ id: item.id, name: name.trim(), reorderLevel, loadedAt });
       return;
     }
     const openingQuantity = opening.trim() === "" ? 0 : whole(opening);

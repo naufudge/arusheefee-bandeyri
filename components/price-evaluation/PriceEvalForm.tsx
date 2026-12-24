@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -141,11 +141,14 @@ export function PriceEvalForm({ evaluation, procurementId }: PriceEvalFormProps)
   const canDeleteAttachments = useHasPermission(PERMISSIONS.ATTACHMENT_DELETE);
   const attachmentQueueRef = useRef<AttachmentQueueHandle | null>(null);
 
-  const defaults = useMemo(() => buildDefaults(evaluation), [evaluation]);
+  // Built once: a refetch (e.g. on returning to the tab) keeps the user's
+  // edits. The version it was opened at goes with the save, so a stale save
+  // is refused rather than overwriting newer changes.
+  const [defaults] = useState(() => buildDefaults(evaluation));
+  const [loadedAt] = useState(() => evaluation?.updatedAt);
   const form = useForm<PriceEvalFormValues>({
     resolver: zodResolver(PriceEvalFormSchema),
     defaultValues: defaults,
-    values: evaluation ? defaults : undefined,
   });
   const { control, setValue, getValues } = form;
 
@@ -280,7 +283,7 @@ export function PriceEvalForm({ evaluation, procurementId }: PriceEvalFormProps)
       checkedById: values.checkedById || null,
       approvedById: values.approvedById || null,
     };
-    if (isEdit) updateMutation.mutate(payload, { onSuccess: onSaved });
+    if (isEdit && loadedAt) updateMutation.mutate({ ...payload, loadedAt }, { onSuccess: onSaved });
     else createMutation.mutate({ ...payload, procurementId: procurementId ?? null }, { onSuccess: onSaved });
   };
 

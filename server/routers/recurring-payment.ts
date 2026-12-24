@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { router, permissionProcedure } from "../trpc";
 import {
@@ -82,6 +83,7 @@ const recurringSelect = {
   poRequired: true,
   pvTemplate: { select: { id: true, name: true } },
   createdAt: true,
+  updatedAt: true,
   createdBy: { select: { id: true, name: true } },
 } satisfies Prisma.RecurringPaymentSelect;
 
@@ -372,9 +374,9 @@ export const recurringPaymentRouter = router({
       await checkFields(ctx.prisma, input, input.id);
       try {
         await ctx.prisma.$transaction(async (tx) => {
-          // Locked first, so a payment can't be created in between.
-          const { count } = await tx.recurringPayment.updateMany({ where: { id: input.id }, data: { updatedAt: new Date() } });
-          if (count === 0) throw notFound();
+          // Locked first (so a payment can't be created in between), and
+          // refused if someone saved it after this dialog opened.
+          await assertUnchangedSince(tx.recurringPayment, { id: input.id }, input.loadedAt, "recurring payment");
           const rp = await tx.recurringPayment.findUniqueOrThrow({
             where: { id: input.id },
             select: { frequency: true, _count: { select: { periods: true } } },
@@ -469,9 +471,10 @@ export const recurringPaymentRouter = router({
       }
       try {
         return await ctx.prisma.$transaction(async (tx) => {
-          // Locked, so the frequency and switches can't change meanwhile.
-          const { count } = await tx.recurringPayment.updateMany({ where: { id: input.id }, data: { updatedAt: new Date() } });
-          if (count === 0) throw notFound();
+          // Locked, so the frequency and switches can't change meanwhile. A
+          // row lock, not an edit: an open edit dialog stays valid.
+          const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "recurring_payments" WHERE "id" = ${input.id} FOR UPDATE`;
+          if (locked.length === 0) throw notFound();
           const rp = await tx.recurringPayment.findUniqueOrThrow({
             where: { id: input.id },
             select: { frequency: true, invoiceRequired: true, memoRequired: true, poRequired: true },

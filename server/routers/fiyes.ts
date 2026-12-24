@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import type { ApprovalEventKind, FiyesStatus, Prisma, PrismaClient } from "@prisma/client";
 import { router, permissionProcedure, protectedProcedure } from "../trpc";
 import {
@@ -270,22 +271,26 @@ export const fiyesRouter = router({
       await assertStaff(ctx.prisma, [input.enteredById, input.approvedById]);
       const carry = ret.kind === "MONTHLY" && ret.month !== null ? await loadCarry(ctx.prisma, ret.year, ret.month) : null;
 
-      // One nested write, so the payables are replaced atomically.
-      return ctx.prisma.fiyesReturn.update({
-        where: { id: ret.id },
-        data: {
-          documentDate: dayOnly(input.documentDate),
-          enteredById: input.enteredById,
-          approvedById: input.approvedById,
-          entries: storedEntries(ret.kind, input.entries, carry),
-          ...(input.kind === "MONTHLY"
-            ? {
-                pettyCashOpening: pettyCashOpening(carry, input.pettyCashOpening),
-                pettyCashClosing: pettyCash(input.pettyCashClosing),
-              }
-            : { payables: { deleteMany: {}, create: payableRows(input.payables) } }),
-        },
-        select: { period: true },
+      // The payables are replaced in the same write; refused if someone
+      // saved the return after this form opened.
+      return ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.fiyesReturn, { id: ret.id }, input.loadedAt, "return");
+        return tx.fiyesReturn.update({
+          where: { id: ret.id },
+          data: {
+            documentDate: dayOnly(input.documentDate),
+            enteredById: input.enteredById,
+            approvedById: input.approvedById,
+            entries: storedEntries(ret.kind, input.entries, carry),
+            ...(input.kind === "MONTHLY"
+              ? {
+                  pettyCashOpening: pettyCashOpening(carry, input.pettyCashOpening),
+                  pettyCashClosing: pettyCash(input.pettyCashClosing),
+                }
+              : { payables: { deleteMany: {}, create: payableRows(input.payables) } }),
+          },
+          select: { period: true },
+        });
       });
     }),
 

@@ -10,6 +10,7 @@ import {
 } from "../schemas/asset.schema";
 import { nextAssetItem } from "../lib/assetNumbers";
 import { photosByAsset } from "../lib/asset-photos";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { ACTIVE_ASSET, ASSET_PHOTO_FILE_TYPE } from "@/lib/assets";
 import { hasAnyPermission } from "@/lib/permissions";
 import { deleteFile } from "@/lib/sharepoint";
@@ -134,23 +135,23 @@ export const assetRouter = router({
       });
     }),
 
-  // Update by assetNum (the slug is immutable). Guarded on isDeleted, so a
-  // form completing at the same moment can't be undercut.
+  // Update by assetNum (the slug is immutable). Refused once disposed, and
+  // when someone saved the asset after this form opened.
   update: permissionProcedure("asset:update")
     .input(updateAssetSchema)
     .mutation(async ({ ctx, input }) => {
-      const { assetNum, ...data } = input;
-      const { count } = await ctx.prisma.asset.updateMany({
-        where: { assetNum, ...ACTIVE_ASSET },
-        data,
+      const { assetNum, loadedAt, ...data } = input;
+      return ctx.prisma.$transaction(async (tx) => {
+        const exists = await tx.asset.findFirst({ where: { assetNum, ...ACTIVE_ASSET }, select: { id: true } });
+        if (!exists) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: `Asset ${assetNum} not found, or it has been removed from the register.`,
+          });
+        }
+        await assertUnchangedSince(tx.asset, { id: exists.id, ...ACTIVE_ASSET }, loadedAt, "asset");
+        return tx.asset.update({ where: { id: exists.id }, data });
       });
-      if (count === 0) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: `Asset ${assetNum} not found, or it has been removed from the register.`,
-        });
-      }
-      return ctx.prisma.asset.findUniqueOrThrow({ where: { assetNum } });
     }),
 
   // Not while it's on a neelan form (that form keeps it) or once disposed.

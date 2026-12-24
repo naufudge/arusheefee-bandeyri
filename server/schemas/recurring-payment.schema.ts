@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 const id = z.string().min(1).max(50);
 const year = z.number().int().min(2000).max(2100);
@@ -16,7 +17,7 @@ const fields = {
 };
 
 export const createRecurringPaymentSchema = z.object(fields);
-export const updateRecurringPaymentSchema = z.object({ id, ...fields });
+export const updateRecurringPaymentSchema = z.object({ id, ...fields, loadedAt: loadedAtSchema });
 
 export const recurringPaymentIdSchema = z.object({ id });
 

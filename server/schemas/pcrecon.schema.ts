@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 // Create a Petty Cash Reconciliation Report. Items are NOT part of the input —
 // they are derived server-side from the week's petty cash records.
@@ -26,7 +27,7 @@ export const createPcReconSchema = z.object({
   authorizedById: z.string().cuid().optional().nullable(),
 });
 
-export const updatePcReconSchema = createPcReconSchema;
+export const updatePcReconSchema = createPcReconSchema.extend({ loadedAt: loadedAtSchema });
 
 export const getPcReconByNumSchema = z.object({
   reportNum: z.string().min(1),

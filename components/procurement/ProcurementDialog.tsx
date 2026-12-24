@@ -19,7 +19,7 @@ const LABEL = "text-[11px] font-medium uppercase tracking-[0.14em] text-muted-fo
 interface ProcurementDialogProps {
   trigger: React.ReactNode;
   /** Existing procurement to edit; omit to start a new one. */
-  procurement?: { id: string; title: string; notes: string | null; isAsset: boolean; isStock: boolean };
+  procurement?: { id: string; title: string; notes: string | null; isAsset: boolean; isStock: boolean; updatedAt: string };
 }
 
 /** Start a procurement (then open it), or rename an existing one. */
@@ -34,9 +34,12 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
   const [notes, setNotes] = useState("");
   const [isAsset, setIsAsset] = useState(false);
   const [isStock, setIsStock] = useState(false);
+  // The version the dialog opened at: a save after someone else's is refused.
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
 
   function onOpenChange(next: boolean) {
     if (next) {
+      setLoadedAt(procurement?.updatedAt ?? null);
       setTitle(procurement?.title ?? "");
       setNotes(procurement?.notes ?? "");
       setIsAsset(procurement?.isAsset ?? false);
@@ -83,7 +86,7 @@ export function ProcurementDialog({ trigger, procurement }: ProcurementDialogPro
       return;
     }
     const payload = { title: title.trim(), notes: notes.trim() || null, isAsset, isStock };
-    if (procurement) updateMutation.mutate({ id: procurement.id, ...payload });
+    if (procurement && loadedAt) updateMutation.mutate({ id: procurement.id, ...payload, loadedAt });
     else createMutation.mutate(payload);
   }
 

@@ -215,7 +215,8 @@ async function assetPhotoChanged(tx: Prisma.TransactionClient, assetId: string) 
   if (!asset) throw new StageFileRefusal({ status: 404, error: "Asset not found" });
   let formStatus: string | null = null;
   if (asset.neelanItem) {
-    await tx.neelanForm.updateMany({ where: { id: asset.neelanItem.formId }, data: { updatedAt: new Date() } });
+    // A row lock that leaves updatedAt alone: a photo isn't an edit of the form.
+    await tx.$queryRaw`SELECT 1 FROM "neelan_forms" WHERE "id" = ${asset.neelanItem.formId} FOR UPDATE`;
     const form = await tx.neelanForm.findUnique({ where: { id: asset.neelanItem.formId }, select: { status: true } });
     formStatus = form?.status ?? null;
   }
@@ -254,8 +255,9 @@ export async function stageFileAdded(
 ) {
   if (PERIOD_TYPES.has(type)) return asStageRefusal(() => periodFileAdded(tx, type, referenceId, actorId, label));
   if (type === RECURRING_FILE_TYPES.agreement) {
-    // Locked and re-checked: the switch may have gone off since the first check.
-    await tx.recurringPayment.updateMany({ where: { id: referenceId }, data: { updatedAt: new Date() } });
+    // Locked and re-checked: the switch may have gone off since the first
+    // check. A row lock, so updatedAt (the edit version) is left alone.
+    await tx.$queryRaw`SELECT 1 FROM "recurring_payments" WHERE "id" = ${referenceId} FOR UPDATE`;
     const rp = await tx.recurringPayment.findUnique({ where: { id: referenceId }, select: { includesAgreement: true } });
     if (!rp) throw new StageFileRefusal({ status: 404, error: "Recurring payment not found" });
     if (!rp.includesAgreement) throw new StageFileRefusal(AGREEMENT_OFF);

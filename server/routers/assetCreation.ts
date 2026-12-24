@@ -1,5 +1,6 @@
 import { router, protectedProcedure, permissionProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import type {
   Prisma,
   PrismaClient,
@@ -160,7 +161,7 @@ export const assetCreationRouter = router({
   update: permissionProcedure("assetcreation:update")
     .input(updateAssetCreationSchema)
     .mutation(async ({ ctx, input }) => {
-      const { id, forms, ...fields } = input;
+      const { id, forms, loadedAt, ...fields } = input;
 
       const existing = await ctx.prisma.assetCreation.findUnique({
         where: { id },
@@ -188,6 +189,7 @@ export const assetCreationRouter = router({
       const glAccountId = await glAccountForClass(ctx.prisma, fields.requestedAssetClass);
 
       await ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.assetCreation, { id: existing.id }, loadedAt, "asset creation form");
         const byPosition = new Map(existing.forms.map((f) => [f.position, f]));
         if (fields.requestType === "CREATE") {
           // A number the form already had was checked when it was entered.
@@ -449,6 +451,9 @@ export const assetCreationRouter = router({
 
       const rows = new Map(input.rows.map((r) => [r.id, r]));
       if ([...rows.keys()].some((id) => !ids.includes(id))) throw staleSelection();
+      const versions = new Map(input.versions.map((v) => [v.id, v.loadedAt]));
+      if (ids.some((id) => !versions.has(id))) throw staleSelection();
+      const labelOf = new Map(sets.map((s) => [s.id, s.forms[0]?.formNum ?? "set"]));
 
       // Only the fields given; blank text clears.
       const shared = Object.fromEntries(
@@ -463,6 +468,7 @@ export const assetCreationRouter = router({
       await ctx.prisma.$transaction(async (tx) => {
         for (const id of ids) {
           const row = rows.get(id);
+          await assertUnchangedSince(tx.assetCreation, { id }, versions.get(id)!, `asset creation form ${labelOf.get(id)}`);
           // Guarded, so a set sent meanwhile isn't changed under its signers.
           const { count } = await tx.assetCreation.updateMany({
             where: { id, ...(editLocked ? {} : { status: "DRAFT" }) },

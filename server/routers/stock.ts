@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { Prisma } from "@prisma/client";
 import { router, permissionProcedure, protectedProcedure } from "../trpc";
 import {
@@ -29,6 +30,7 @@ export const stockRouter = router({
         name: true,
         quantity: true,
         reorderLevel: true,
+        updatedAt: true,
         movements: { select: { date: true, kind: true }, orderBy: { date: "desc" }, take: 1 },
       },
     });
@@ -111,10 +113,13 @@ export const stockRouter = router({
     .mutation(async ({ ctx, input }) => {
       const name = tidyStockName(input.name);
       try {
-        return await ctx.prisma.stockItem.update({
-          where: { id: input.id },
-          data: { name, nameKey: stockNameKey(name), reorderLevel: input.reorderLevel ?? null },
-          select: { id: true },
+        return await ctx.prisma.$transaction(async (tx) => {
+          await assertUnchangedSince(tx.stockItem, { id: input.id }, input.loadedAt, "stock item");
+          return tx.stockItem.update({
+            where: { id: input.id },
+            data: { name, nameKey: stockNameKey(name), reorderLevel: input.reorderLevel ?? null },
+            select: { id: true },
+          });
         });
       } catch (e) {
         if (isUniqueViolation(e)) nameTaken(name);

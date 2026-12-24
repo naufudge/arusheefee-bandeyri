@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 import type { DocsSource } from "@/lib/docs-source";
 
 // GL Detail schema
@@ -84,7 +85,9 @@ export const createPvSchema = pvFieldsSchema
   .superRefine(requireExchangeRate);
 
 // Same fields; a PV's procurement is managed from the procurement page.
-export const updatePvSchema = pvFieldsSchema.superRefine(requireExchangeRate);
+export const updatePvSchema = pvFieldsSchema
+  .extend({ loadedAt: loadedAtSchema })
+  .superRefine(requireExchangeRate);
 
 // Reassign one signatory on an existing PV, without touching invoices.
 // `pv.update` can't do this: it demands the whole voucher (and rewrites

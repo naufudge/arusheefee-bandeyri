@@ -17,6 +17,7 @@ import {
   type CreatePriceEvalInput,
 } from "../schemas/priceEval.schema";
 import { assertActorHasSignature, getSignatureDataUrl } from "../lib/approval";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { resolveGlAccountIds } from "../lib/glAccounts";
 import { getGstRate } from "../lib/settings";
 import { assertFormPdfAccess, assertProcurementSlot, procurementBackLink } from "../lib/procurement";
@@ -210,7 +211,7 @@ export const priceEvalRouter = router({
   update: permissionProcedure("priceeval:update")
     .input(updatePriceEvalSchema)
     .mutation(async ({ ctx, input }) => {
-      const { evalNum, glCode, vendors, items, ...fields } = input;
+      const { evalNum, glCode, vendors, items, loadedAt, ...fields } = input;
 
       const existing = await ctx.prisma.priceEvaluation.findUnique({
         where: { evalNum },
@@ -237,6 +238,7 @@ export const priceEvalRouter = router({
         existing.status === "DRAFT" ? await getGstRate(ctx.prisma) : existing.gstRate;
 
       await ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.priceEvaluation, { id: existing.id }, loadedAt, "price evaluation");
         await tx.priceEvalItem.deleteMany({ where: { evaluationId: existing.id } });
         await tx.priceEvalVendor.deleteMany({ where: { evaluationId: existing.id } });
         await tx.priceEvaluation.update({

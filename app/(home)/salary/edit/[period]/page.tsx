@@ -44,6 +44,7 @@ const EditSalaryPage = ({ params }: { params: Promise<{ period: string }> }) => 
         ) : (
           <SalaryForm
             period={entry.period}
+            loadedAt={entry.updatedAt}
             defaults={{
               // Stored as UTC midnight; the picker works in local days.
               date: new Date(

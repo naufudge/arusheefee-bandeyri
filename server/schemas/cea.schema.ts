@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CEA_NUM_FORMAT } from "@/lib/cea";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 const text = (max: number) => z.string().trim().max(max).optional().nullable();
 
@@ -39,6 +40,7 @@ export const createCeaSchema = z.object({
 // The number identifies the record and can't be changed on edit.
 export const updateCeaSchema = z.object({
   ceaNum: z.string().min(1),
+  loadedAt: loadedAtSchema,
   ...ceaFields,
 });
 

@@ -17,6 +17,7 @@ import {
   getSignatureDataUrl,
 } from "../lib/approval";
 import { gsrIssueQuantities, issueGsrStock, reverseGsrStock } from "../lib/stock";
+import { assertUnchangedSince } from "../lib/edit-guard";
 
 // Common include for GSR queries with all relations. The approvalEvents
 // array drives the timeline on the detail page.
@@ -138,7 +139,7 @@ export const gsrRouter = router({
   update: permissionProcedure("gsr:update")
     .input(updateGsrSchema)
     .mutation(async ({ ctx, input }) => {
-      const { items, gsrFormNum, ...gsrUpdateData } = input;
+      const { items, gsrFormNum, loadedAt, ...gsrUpdateData } = input;
 
       const existing = await ctx.prisma.gSRForm.findUnique({
         where: { gsrFormNum },
@@ -183,6 +184,7 @@ export const gsrRouter = router({
       }
 
       return ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.gSRForm, { id: existing.id }, loadedAt, "GSR form");
         await tx.gSRItem.deleteMany({
           where: { gsrFormId: existing.id },
         });

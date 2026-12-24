@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { router, protectedProcedure, permissionProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import { Prisma } from "@prisma/client";
 import { requirePermission } from "@/lib/permissions";
 import {
@@ -366,6 +367,7 @@ export const pettyCashRouter = router({
 
       try {
         return await ctx.prisma.$transaction(async (tx) => {
+          await assertUnchangedSince(tx.pettyCash, { id: existing.id }, input.loadedAt, "petty cash record");
           // Classify each role: preserve, reset (delete + recreate), or noop.
           for (const role of PC_ROLES) {
             const existingRow = existing[role];

@@ -167,6 +167,7 @@ const PettyCashForm: React.FC<PettyCashFormProps> = ({ pettyCash }) => {
     values: PettyCashValues;
     from: string;
     to: string;
+    loadedAt: string | Date;
   } | null>(null);
 
   const [submitBtnState, setSubmitBtnState] = useState(true);
@@ -328,11 +329,12 @@ const PettyCashForm: React.FC<PettyCashFormProps> = ({ pettyCash }) => {
         form.setError("pettyCashNum", { message: "Must be in the format PC-20-2026" });
         return;
       }
-      setPendingRename({ values, from, to });
+      setPendingRename({ values, from, to, loadedAt: pettyCash.updatedAt });
       return;
     }
     setSubmitBtnState(false);
-    updateMutation.mutate({ ...buildPayload(values), pettyCashNum: from });
+    // The fields follow the loaded record, so its version goes with them.
+    updateMutation.mutate({ ...buildPayload(values), pettyCashNum: from, loadedAt: pettyCash.updatedAt });
   };
 
   const confirmRename = () => {
@@ -340,6 +342,7 @@ const PettyCashForm: React.FC<PettyCashFormProps> = ({ pettyCash }) => {
     setSubmitBtnState(false);
     updateMutation.mutate({
       ...buildPayload(pendingRename.values),
+      loadedAt: pendingRename.loadedAt,
       pettyCashNum: pendingRename.from,
       newPettyCashNum: pendingRename.to,
     });

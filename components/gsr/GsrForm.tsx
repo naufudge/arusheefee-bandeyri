@@ -241,7 +241,9 @@ const GsrForm: React.FC<GsrFormProps> = ({ gsr, procurementId }) => {
     if (!gsr) {
       createMutation.mutate({ ...payload, procurementId: procurementId ?? null });
     } else {
-      updateMutation.mutate(payload);
+      // The fields follow the loaded record, so its version goes with them:
+      // a save from a page that missed someone else's change is refused.
+      updateMutation.mutate({ ...payload, loadedAt: gsr.updatedAt });
     }
   };
 

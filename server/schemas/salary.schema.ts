@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { glCodeSchema } from "./glAccount.schema";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 export const salaryPeriodSchema = z
   .string()
@@ -32,7 +33,7 @@ export const salaryEntrySchema = z.object({
 
 export const salaryByPeriodSchema = z.object({ period: salaryPeriodSchema });
 
-export const updateSalarySchema = salaryEntrySchema.extend({ period: salaryPeriodSchema });
+export const updateSalarySchema = salaryEntrySchema.extend({ period: salaryPeriodSchema, loadedAt: loadedAtSchema });
 
 export type SalaryEntryInput = z.infer<typeof salaryEntrySchema>;
 export type UpdateSalaryInput = z.infer<typeof updateSalarySchema>;

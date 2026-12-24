@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 import { docsSourceSchema } from "./pv.schema";
 import { FORM_NUM_FORMAT, MAX_FORMS } from "@/lib/asset-creation";
 import { assetClassByCode } from "@/lib/asset-classes";
@@ -76,6 +77,7 @@ export const createAssetCreationSchema = z.object({
 // Form numbers may change on edit, so the set is identified by its id.
 export const updateAssetCreationSchema = z.object({
   id: z.string().min(1),
+  loadedAt: loadedAtSchema,
   ...assetCreationFields,
 });
 
@@ -164,6 +166,8 @@ const setRowSchema = z.object({
 export const bulkUpdateAssetCreationSchema = z.object({
   procurementId: z.string().min(1),
   ids: z.array(z.string().min(1)).min(1, "Choose at least one form").max(500),
+  // Each set's updatedAt when the editor opened: a stale save is refused.
+  versions: z.array(z.object({ id: z.string().min(1), loadedAt: loadedAtSchema })).max(500),
   shared: sharedSetFields,
   rows: z.array(setRowSchema).max(500),
 });

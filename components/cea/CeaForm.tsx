@@ -183,6 +183,8 @@ export function CeaForm({ cea, live: liveProp, feDefaults, procurementId }: CeaF
 
   // Built once: the form keeps the user's edits if the queries refetch.
   const [defaults] = useState(() => buildDefaults(cea, live, feDefaults));
+  // The version it was opened at: a save after someone else's is refused.
+  const [loadedAt] = useState(() => cea?.updatedAt);
   const form = useForm<CeaFormValues>({
     resolver: zodResolver(CeaFormSchema),
     defaultValues: defaults,
@@ -263,7 +265,7 @@ export function CeaForm({ cea, live: liveProp, feDefaults, procurementId }: CeaF
         reason: optional(it.reason),
       })),
     };
-    if (cea) updateMutation.mutate({ ceaNum: cea.ceaNum, ...payload });
+    if (cea && loadedAt) updateMutation.mutate({ ceaNum: cea.ceaNum, loadedAt, ...payload });
     else createMutation.mutate({ ceaNum: values.ceaNum.trim(), ...payload, procurementId: procurementId ?? null });
   };
 

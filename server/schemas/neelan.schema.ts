@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { NEELAN_NUM_FORMAT } from "@/lib/neelan";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 const text = (max: number) => z.string().trim().max(max).optional().nullable();
 const staffId = z.string().cuid();
@@ -38,6 +39,7 @@ export const createNeelanSchema = z.object({
 // The number identifies the record and can't be changed on edit.
 export const updateNeelanSchema = z.object({
   num: z.string().min(1).max(50),
+  loadedAt: loadedAtSchema,
   ...neelanFields,
 });
 

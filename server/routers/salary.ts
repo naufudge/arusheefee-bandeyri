@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import type { PrismaClient } from "@prisma/client";
 import { router, permissionProcedure } from "../trpc";
 import {
@@ -157,15 +158,15 @@ export const salaryRouter = router({
 
       const lines = await lineRows(ctx.prisma, input.lines);
       // The old lines go first (a code may be re-added), all in one transaction.
-      const [, entry] = await ctx.prisma.$transaction([
-        ctx.prisma.salaryLine.deleteMany({ where: { salaryEntryId: existing.id } }),
-        ctx.prisma.salaryEntry.update({
+      return ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.salaryEntry, { id: existing.id }, input.loadedAt, "salary entry");
+        await tx.salaryLine.deleteMany({ where: { salaryEntryId: existing.id } });
+        return tx.salaryEntry.update({
           where: { id: existing.id },
           data: { date, ltNumber: input.ltNumber, lines: { create: lines } },
           select: { period: true },
-        }),
-      ]);
-      return entry;
+        });
+      });
     }),
 
   delete: permissionProcedure("salary:delete")

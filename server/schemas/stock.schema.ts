@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 const name = z.string().trim().min(1, "Enter the item name").max(200);
 const wholeNumber = z.coerce.number().int("Use a whole number").min(0, "Can't be negative").max(10_000_000);
@@ -15,7 +16,7 @@ export const createStockItemSchema = z.object({
   date: z.coerce.date().optional(),
 });
 
-export const updateStockItemSchema = z.object({ id: cuid, name, reorderLevel });
+export const updateStockItemSchema = z.object({ id: cuid, name, reorderLevel, loadedAt: loadedAtSchema });
 
 export const adjustStockSchema = z.object({
   id: cuid,

@@ -26,6 +26,7 @@ type Existing = {
   pvTemplate: { id: string; name: string } | null;
   /** With payments, the frequency is fixed. */
   paymentCount: number;
+  updatedAt: string;
 };
 
 /** Set up a recurring payment (then open it), or edit one. */
@@ -44,6 +45,8 @@ export function RecurringPaymentDialog({ trigger, recurring }: { trigger: React.
   const [memoRequired, setMemoRequired] = useState(false);
   const [poRequired, setPoRequired] = useState(false);
   const [pvTemplateId, setPvTemplateId] = useState<string | null>(null);
+  // The version the dialog opened at: a save after someone else's is refused.
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
 
   const { data: templates, isLoading: templatesLoading } = useQuery({
     ...trpc.templates.options.queryOptions(),
@@ -60,6 +63,7 @@ export function RecurringPaymentDialog({ trigger, recurring }: { trigger: React.
       setMemoRequired(recurring?.memoRequired ?? false);
       setPoRequired(recurring?.poRequired ?? false);
       setPvTemplateId(recurring?.pvTemplate?.id ?? null);
+      setLoadedAt(recurring?.updatedAt ?? null);
     }
     setOpen(next);
   }
@@ -104,7 +108,7 @@ export function RecurringPaymentDialog({ trigger, recurring }: { trigger: React.
       poRequired,
       pvTemplateId,
     };
-    if (recurring) updateMutation.mutate({ id: recurring.id, ...payload });
+    if (recurring && loadedAt) updateMutation.mutate({ id: recurring.id, ...payload, loadedAt });
     else createMutation.mutate(payload);
   }
 

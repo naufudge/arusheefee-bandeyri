@@ -172,6 +172,9 @@ export function SetsEditor({
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(drafts.filter((d) => !ticked || ticked.includes(d.id)).map((d) => d.id)),
   );
+  // Each set's version when the editor opened (it remounts after a save):
+  // saving over someone else's newer change is refused.
+  const [versions] = useState(() => drafts.map((d) => ({ id: d.id, loadedAt: d.updatedAt })));
   const chosen = drafts.filter((d) => selected.has(d.id));
   const { values: initial, mixed } = common(chosen);
 
@@ -305,7 +308,7 @@ export function SetsEditor({
     const sharedIds = Object.keys(shared).length > 0 ? chosen.map((d) => d.id) : [];
     const ids = [...new Set([...sharedIds, ...rows.map((r) => r.id)])];
     if (ids.length === 0) return;
-    saveMutation.mutate({ procurementId, ids, shared, rows });
+    saveMutation.mutate({ procurementId, ids, shared, rows, versions: versions.filter((v) => ids.includes(v.id)) });
   };
 
   const allTicked = selected.size === drafts.length;

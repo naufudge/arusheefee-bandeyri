@@ -9,6 +9,10 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
   - handle edge cases;
   - wrap multi-step writes in a transaction.
 - **Stay consistent.** New features, functions and modules must be consistent with the system's existing logic, architecture and features. Before building, look at how comparable modules already do it and follow them: reuse shared helpers and components, and mirror their behaviour. For example, signatories are staff selects that default to the logged-in user.
+- **Refuse stale saves.** An edit form or dialog left open must never overwrite changes saved after it opened:
+  - The form sends `loadedAt`: the record's `updatedAt` from when its fields were loaded. Forms that keep their own state freeze it at mount (`useState(() => record.updatedAt)`) or when a dialog opens. Forms whose fields re-sync to the record send the record's current value.
+  - The update schema takes `loadedAt: loadedAtSchema`. The procedure calls `assertUnchangedSince` (`server/lib/edit-guard.ts`) first inside its transaction. It refuses with CONFLICT, saying when the record changed.
+  - A write that only needs a row lock and isn't an edit (file hooks, creating child rows) locks with `SELECT … FOR UPDATE`, not by bumping `updatedAt`, so forms open on that record stay valid.
 - **Short comments.** One or two lines on *why*. No essays, and don't restate the code.
 - **Security first.** This is a government budget portal:
   - Every tRPC procedure is `permissionProcedure("module:action")`, or a `protectedProcedure` with an explicit check. That check is either:
@@ -66,7 +70,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
 
 1. Add the Prisma model and a new migration. The migration also grants new permissions to the Administrator role; users get them after signing out and back in.
 2. Add permissions to `PERMISSIONS` and `PERMISSION_GROUPS` in `lib/permissions.ts`.
-3. Write the router and zod schemas, and register the router in `server/routers/_app.ts`.
+3. Write the router and zod schemas, and register the router in `server/routers/_app.ts`. The update procedure refuses stale saves (`loadedAt` + `assertUnchangedSince`, see Rules).
 4. If the module is signed, add:
    - a status enum;
    - `ApprovalEventKind` values, with entries in all three tables in `event-display.ts`;

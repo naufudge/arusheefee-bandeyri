@@ -16,6 +16,7 @@ import {
   assertActorHasSignature,
   getSignatureDataUrl,
 } from "../lib/approval";
+import { assertUnchangedSince } from "../lib/edit-guard";
 
 const pcReconInclude = {
   preparedBy: true,
@@ -177,7 +178,7 @@ export const pcReconRouter = router({
   update: permissionProcedure("pcrecon:update")
     .input(updatePcReconSchema)
     .mutation(async ({ ctx, input }) => {
-      const { reportNum, ...data } = input;
+      const { reportNum, loadedAt, ...data } = input;
 
       const existing = await ctx.prisma.pcReconciliation.findUnique({
         where: { reportNum },
@@ -203,6 +204,7 @@ export const pcReconRouter = router({
       const items = await deriveItems(ctx.prisma, data.weekStart, data.weekEnd);
 
       return ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.pcReconciliation, { id: existing.id }, loadedAt, "reconciliation report");
         await tx.pcReconciliationItem.deleteMany({
           where: { reconciliationId: existing.id },
         });

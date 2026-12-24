@@ -60,18 +60,24 @@ export type SalaryPrefill = { fromSettings: boolean; amountsFrom: string | null 
 export function SalaryForm({
   defaults,
   period,
+  loadedAt,
   openOn,
   prefill,
 }: {
   defaults: SalaryFormDefaults;
   /** Set when editing: the entry's month, which the date must stay in. */
   period?: string;
+  /** Editing: the entry's updatedAt when loaded, so a stale save is refused. */
+  loadedAt?: string;
   /** Creating: the month the date picker opens on. */
   openOn?: string;
   /** Creating: where the starting lines came from. */
   prefill?: SalaryPrefill | null;
 }) {
   const isEdit = period !== undefined;
+  // Frozen at mount: the fields keep the user's edits through refetches, so
+  // the version they started from is what goes with the save.
+  const [version] = useState(loadedAt);
   const trpc = useTRPC();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -138,7 +144,7 @@ export function SalaryForm({
       ltNumber: values.ltNumber.trim(),
       lines: values.lines.map((l) => ({ code: l.code, amount: toNumber(l.amount) ?? 0 })),
     };
-    if (period) updateMutation.mutate({ ...input, period });
+    if (period && version) updateMutation.mutate({ ...input, period, loadedAt: version });
     else createMutation.mutate(input);
   };
 

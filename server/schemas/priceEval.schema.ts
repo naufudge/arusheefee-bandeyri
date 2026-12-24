@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { docsSourceSchema } from "./pv.schema";
 import { EVAL_NUM_FORMAT, VENDOR_COUNT } from "@/lib/price-eval";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 const staffId = z.string().cuid().optional().nullable();
 
@@ -60,6 +61,7 @@ export const createPriceEvalSchema = z.object({
 // The number identifies the record and can't be changed on edit.
 export const updatePriceEvalSchema = z.object({
   evalNum: z.string().min(1),
+  loadedAt: loadedAtSchema,
   ...priceEvalFields,
 });
 

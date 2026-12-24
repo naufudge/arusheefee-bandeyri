@@ -1,5 +1,6 @@
 import { router, protectedProcedure, permissionProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
+import { assertUnchangedSince } from "../lib/edit-guard";
 import {
   createPvSchema,
   updatePvSchema,
@@ -305,7 +306,7 @@ export const pvRouter = router({
   update: permissionProcedure("pv:update")
     .input(updatePvSchema)
     .mutation(async ({ ctx, input }) => {
-      const { invoices, pvNum, ...pvUpdateData } = input;
+      const { invoices, pvNum, loadedAt, ...pvUpdateData } = input;
 
       const existing = await ctx.prisma.pV.findUnique({
         where: { pvNum },
@@ -355,6 +356,7 @@ export const pvRouter = router({
 
       // Use transaction to handle nested updates atomically
       await ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.pV, { id: existing.id }, loadedAt, "PV");
         // Delete existing invoices (cascade deletes GL details)
         await tx.invoice.deleteMany({
           where: { pvId: existing.id },

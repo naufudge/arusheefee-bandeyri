@@ -393,7 +393,8 @@ export function AssetCreationForm({ assetCreation, source, procurementId }: Asse
       sapUpdatedById: values.sapUpdatedById || null,
     };
     if (assetCreation) {
-      updateMutation.mutate({ id: assetCreation.id, ...payload }, { onSuccess: onSaved });
+      // The fields follow the loaded set, so its version goes with them.
+      updateMutation.mutate({ id: assetCreation.id, loadedAt: assetCreation.updatedAt, ...payload }, { onSuccess: onSaved });
     } else {
       createMutation.mutate(
         { ...payload, procurementId: procurementId ?? null },

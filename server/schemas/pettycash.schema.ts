@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadedAtSchema } from "../lib/edit-guard";
 
 // One signed/approved role on a petty cash request.
 export const pettyCashStaffSchema = z.object({
@@ -60,6 +61,7 @@ export const createPettyCashSchema = z.object({
 // `newPettyCashNum` (strict format; see the router).
 export const updatePettyCashSchema = createPettyCashSchema.extend({
   pettyCashNum: z.string().min(1),
+  loadedAt: loadedAtSchema,
   newPettyCashNum: pettyCashNumStrict.optional().nullable(),
 });
 

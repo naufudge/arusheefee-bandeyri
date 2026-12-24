@@ -153,6 +153,8 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
 
   // Built once: the form keeps the user's edits if the queries refetch.
   const [defaults] = useState(() => buildDefaults(ret, initialPeriod));
+  // The version it was opened at: a save after someone else's is refused.
+  const [loadedAt] = useState(() => ret?.updatedAt);
   const form = useForm<FiyesFormValues>({ resolver: zodResolver(FiyesFormSchema), defaultValues: defaults });
   const { control, setValue, getValues } = form;
   const { fields, append, remove } = useFieldArray({ control, name: "payables" });
@@ -287,7 +289,7 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
         pettyCashOpening: toNumber(values.pettyCashOpening),
         pettyCashClosing: toNumber(values.pettyCashClosing),
       };
-      if (ret) updateMutation.mutate({ ...monthly, period: ret.period });
+      if (ret && loadedAt) updateMutation.mutate({ ...monthly, period: ret.period, loadedAt });
       else createMutation.mutate({ ...monthly, year: values.year, month: values.month });
       return;
     }
@@ -309,7 +311,7 @@ export function FiyesForm({ ret, initialPeriod }: { ret?: FiyesReturnDetail; ini
         };
       }),
     };
-    if (ret) updateMutation.mutate({ ...yearly, period: ret.period });
+    if (ret && loadedAt) updateMutation.mutate({ ...yearly, period: ret.period, loadedAt });
     else createMutation.mutate({ ...yearly, year: values.year });
   };
 

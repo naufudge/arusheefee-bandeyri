@@ -805,8 +805,9 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
         recurringPaymentPeriodId: recurringPeriodId ?? null,
       });
     } else {
-      // Update existing PV
-      updateMutation.mutate(transformedData);
+      // Update existing PV. The fields follow the loaded PV, so its version
+      // goes with them: a save from a page that missed a newer change is refused.
+      updateMutation.mutate({ ...transformedData, loadedAt: pv.updatedAt });
     }
   };
 
