@@ -24,7 +24,11 @@ export const MOVEMENT_LABEL: Record<StockMovementKind, string> = {
   ISSUE_REVERSED: "Issue reversed",
   ADJUSTMENT: "Adjustment",
   RECEIPT_REVERSED: "Receipt reversed",
+  RETURN: "Returned to stock",
 };
+
+/** Most item lines one return takes. */
+export const RETURN_LINES_MAX = 200;
 
 export const GSR_STOCK_PURPOSE_LABEL: Record<GsrStockPurpose, string> = {
   NONE: "Standard",

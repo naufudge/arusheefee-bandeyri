@@ -174,6 +174,7 @@ export const PERMISSIONS = {
   STOCK_READ: "stock:read",
   STOCK_CREATE: "stock:create",
   STOCK_UPDATE: "stock:update",
+  STOCK_RETURN: "stock:return",
   STOCK_DELETE: "stock:delete",
   STOCK_IMPORT: "stock:import",
   STOCK_EXPORT: "stock:export",
@@ -697,6 +698,11 @@ export const PERMISSION_GROUPS: {
         key: PERMISSIONS.STOCK_UPDATE,
         label: "Edit and adjust stock",
         description: "Rename items, set reorder levels and adjust quantities with a reason.",
+      },
+      {
+        key: PERMISSIONS.STOCK_RETURN,
+        label: "Return to stock",
+        description: "Put items handed back, such as unused ones from an Issue from stock GSR, back into stock.",
       },
       {
         key: PERMISSIONS.STOCK_DELETE,

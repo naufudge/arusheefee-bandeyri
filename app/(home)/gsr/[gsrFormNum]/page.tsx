@@ -253,52 +253,59 @@ const GsrDetailPage = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {gsr.items.map((item) => (
-                        <tr key={item.id} className="align-top">
-                          <td className="px-4 py-3">
-                            {item.stockItem ? (
-                              <Link href={`/stock/${item.stockItem.id}`} className="underline-offset-4 hover:underline">
-                                {item.particulars}
-                              </Link>
-                            ) : (
-                              item.particulars
-                            )}
-                            {gsr.stockPurpose === "ISSUE" && item.stockItem && (
-                              <div
-                                className={`mt-0.5 text-[11px] tabular-nums ${
-                                  gsr.status !== "COMPLETED" && (item.issuedQty ?? item.requestedQty) > item.stockItem.quantity
-                                    ? "text-amber-700 dark:text-amber-400"
-                                    : "text-muted-foreground"
-                                }`}
-                              >
-                                {gsr.status === "COMPLETED"
-                                  ? "Issued from stock"
-                                  : `${item.stockItem.quantity} in stock`}
-                              </div>
-                            )}
-                            {gsr.stockPurpose === "PURCHASE" && item.stockItem && item.stockItem.name !== item.particulars && (
-                              <div className="mt-0.5 text-[11px] text-muted-foreground">Into stock as {item.stockItem.name}</div>
-                            )}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums">
-                            {item.requestedQty}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                            {item.issuedQty ?? "—"}
-                          </td>
-                          <td className="px-3 py-3 tabular-nums text-muted-foreground">
-                            {item.rqdDate
-                              ? format(new Date(item.rqdDate), "d MMM yyyy")
-                              : "—"}
-                          </td>
-                          <td
-                            className="px-4 py-3 text-muted-foreground"
-                            style={item.remarks ? dhivehiStyle : undefined}
-                          >
-                            {item.remarks || "—"}
-                          </td>
-                        </tr>
-                      ))}
+                      {gsr.items.map((item, idx) => {
+                        // Shown once per item, on its first line.
+                        const returned =
+                          item.stockItemId && gsr.items.findIndex((x) => x.stockItemId === item.stockItemId) === idx
+                            ? (gsr.stockReturned[item.stockItemId] ?? 0)
+                            : 0;
+                        return (
+                          <tr key={item.id} className="align-top">
+                            <td className="px-4 py-3">
+                              {item.stockItem ? (
+                                <Link href={`/stock/${item.stockItem.id}`} className="underline-offset-4 hover:underline">
+                                  {item.particulars}
+                                </Link>
+                              ) : (
+                                item.particulars
+                              )}
+                              {gsr.stockPurpose === "ISSUE" && item.stockItem && (
+                                <div
+                                  className={`mt-0.5 text-[11px] tabular-nums ${
+                                    gsr.status !== "COMPLETED" && (item.issuedQty ?? item.requestedQty) > item.stockItem.quantity
+                                      ? "text-amber-700 dark:text-amber-400"
+                                      : "text-muted-foreground"
+                                  }`}
+                                >
+                                  {gsr.status === "COMPLETED"
+                                    ? `Issued from stock${returned ? ` · ${returned} returned` : ""}`
+                                    : `${item.stockItem.quantity} in stock`}
+                                </div>
+                              )}
+                              {gsr.stockPurpose === "PURCHASE" && item.stockItem && item.stockItem.name !== item.particulars && (
+                                <div className="mt-0.5 text-[11px] text-muted-foreground">Into stock as {item.stockItem.name}</div>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 text-right font-mono tabular-nums">
+                              {item.requestedQty}
+                            </td>
+                            <td className="px-3 py-3 text-right font-mono tabular-nums text-muted-foreground">
+                              {item.issuedQty ?? "—"}
+                            </td>
+                            <td className="px-3 py-3 tabular-nums text-muted-foreground">
+                              {item.rqdDate
+                                ? format(new Date(item.rqdDate), "d MMM yyyy")
+                                : "—"}
+                            </td>
+                            <td
+                              className="px-4 py-3 text-muted-foreground"
+                              style={item.remarks ? dhivehiStyle : undefined}
+                            >
+                              {item.remarks || "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

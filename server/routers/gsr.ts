@@ -99,7 +99,19 @@ export const gsrRouter = router({
         });
       }
 
-      return gsr;
+      // How much of each issued item has been returned to stock against it.
+      const returned =
+        gsr.stockPurpose === "ISSUE"
+          ? await ctx.prisma.stockMovement.groupBy({
+              by: ["stockItemId"],
+              where: { gsrFormId: gsr.id, kind: "RETURN" },
+              _sum: { quantity: true },
+            })
+          : [];
+      return {
+        ...gsr,
+        stockReturned: Object.fromEntries(returned.map((r) => [r.stockItemId, r._sum.quantity ?? 0])) as Record<string, number>,
+      };
     }),
 
   // Create a GSR form with nested line items. `gsrFormNum` is manual, so the

@@ -41,6 +41,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
 - **Environment:**
   - Development is on Windows.
   - `npm install` needs `--legacy-peer-deps`.
+  - `package.json` pins one `@radix-ui/react-focus-scope` (`overrides`). With two copies, a dialog steals focus from a popover inside it and searchable selects in dialogs can't be typed in.
 
 ## Layout
 
@@ -57,7 +58,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
 | `components/layout/` | `AppSidebar`, `TopNav` (sticky bar with the global search), `nav.ts` (pages shared by the sidebar and search) |
 | `components/search/`, `server/routers/search.ts`, `lib/search.ts` | Global search: UI, per-module searchers, module list and permissions |
 | `templates/fiyes/` | Official Ministry of Finance (Fiyes) Excel templates, filled per return; `lib/fiyes.ts` catalogues each form's lines or columns and their cells. A month's openings are last month's closings (`carry` in the catalogue, `applyCarry`), set by the server on save and send |
-| `server/lib/stock.ts` | Stock: every quantity change goes through `applyMovement` (ledger row + quantity, never below zero) inside the caller's transaction; GSR issues and reversals; receipts when a stock purchase's PO is received |
+| `server/lib/stock.ts` | Stock: every quantity change goes through `applyMovement` (ledger row + quantity, never below zero) inside the caller's transaction; GSR issues and reversals; receipts when a stock purchase's PO is received. Return to stock (`returnToStock`, `stock:return`) adds items back as `RETURN` movements, optionally against a completed Issue from stock GSR, capped at what that GSR still has out (`gsrOutstanding`); deleting the GSR reverses only what's still out |
 | `server/lib/asset-creation-sets.ts`, `app/(home)/asset-creation/procurement/[id]` | Once an asset purchase's price evaluation is approved **and** its Bandeyri GSR approval is uploaded (whichever comes last triggers it, `makeSetsIfReady`), its items become one draft asset creation set each (a form per piece), only when the procurement has none; the procurement's forms page edits their shared fields together and signs them together (`bulkUpdate`, `sendMany`, `authorizeMany`, `sapUpdateMany`: all or none, each set keeps its own timeline). `sendProblem` / `registerPrefix` in `lib/asset-creation.ts` are shared by server and pages |
 | `lib/recurring-payment.ts`, `server/lib/recurring-payment.ts` | Recurring payments: periods, stages, missing/upcoming periods; a period's files move its payment request (`stageFileAdded` / `stageFileRemoved`). The agreement (section, stage, PV document, end warnings) exists only while `includesAgreement` is on; switching it off hides the files without deleting them. PO numbers are unique across procurements and periods (`server/lib/po-number.ts`); PVs link to either through `resolvePvLink` |
 | `server/routers/analytics.ts`, `server/lib/analytics.ts`, `components/analytics/` | Analytics: budget consumed per GL account and month. Counts approved/posted PVs, excluding petty cash top-ups (counted from the petty cash records instead), fully approved petty cash, and salary; `consumptionWhere` keeps the totals and drill-down lists in step |

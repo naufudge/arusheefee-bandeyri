@@ -5,10 +5,11 @@ import { router, permissionProcedure, protectedProcedure } from "../trpc";
 import {
   adjustStockSchema,
   createStockItemSchema,
+  returnStockSchema,
   stockItemIdSchema,
   updateStockItemSchema,
 } from "../schemas/stock.schema";
-import { applyMovement, stockNameKey, tidyStockName } from "../lib/stock";
+import { applyMovement, gsrOutstanding, returnToStock, stockNameKey, tidyStockName } from "../lib/stock";
 
 /** UTC midnight of the picked day, so a date can't shift across the timezone. */
 const dayOnly = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -49,7 +50,7 @@ export const stockRouter = router({
   // them without the stock register itself.
   options: protectedProcedure.query(async ({ ctx }) => {
     const perms = ctx.session.permissions ?? [];
-    if (!["stock:read", "gsr:create", "gsr:update", "procurement:receive"].some((p) => perms.includes(p))) {
+    if (!["stock:read", "stock:return", "gsr:create", "gsr:update", "procurement:receive"].some((p) => perms.includes(p))) {
       throw new TRPCError({ code: "FORBIDDEN", message: "You don't have access to the stock list." });
     }
     return ctx.prisma.stockItem.findMany({
@@ -71,6 +72,7 @@ export const stockRouter = router({
               gsrForm: { select: { gsrFormNum: true } },
               procurement: { select: { id: true, title: true } },
               createdBy: { select: { name: true } },
+              returnedBy: { select: { name: true } },
             },
           },
           _count: { select: { gsrItems: true } },
@@ -148,6 +150,50 @@ export const stockRouter = router({
       await ctx.prisma.stockItem.delete({ where: { id: input.id } });
       return { success: true };
     }),
+
+  // Completed Issue from stock GSRs with items still out, newest first: what a
+  // return can be recorded against.
+  returnSources: permissionProcedure("stock:return").query(async ({ ctx }) => {
+    const out = await gsrOutstanding(ctx.prisma);
+    if (out.size === 0) return [];
+    const gsrs = await ctx.prisma.gSRForm.findMany({
+      where: { id: { in: [...out.keys()] }, stockPurpose: "ISSUE", status: "COMPLETED" },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, gsrFormNum: true, date: true, requestedBy: { select: { id: true, name: true } } },
+    });
+    const ids = [...new Set([...out.values()].flatMap((m) => [...m.keys()]))];
+    const names = new Map(
+      (await ctx.prisma.stockItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((i) => [i.id, i.name]),
+    );
+    return gsrs.map((g) => ({
+      ...g,
+      items: [...out.get(g.id)!]
+        .map(([stockItemId, qty]) => ({ stockItemId, name: names.get(stockItemId) ?? "", out: qty }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+  }),
+
+  // Puts items handed back into stock, all lines or none.
+  returnItems: permissionProcedure("stock:return")
+    .input(returnStockSchema)
+    .mutation(async ({ ctx, input }) =>
+      ctx.prisma.$transaction(async (tx) => {
+        const by = await tx.staff.findUnique({ where: { id: input.returnedById }, select: { id: true } });
+        if (!by) throw new TRPCError({ code: "BAD_REQUEST", message: "Pick who returned the items." });
+        await returnToStock(tx, {
+          lines: input.lines,
+          date: dayOnly(input.date),
+          returnedById: input.returnedById,
+          gsrFormId: input.gsrFormId ?? null,
+          note: input.note || null,
+          actorId: ctx.session.user.id,
+        });
+        return {
+          items: input.lines.length,
+          units: input.lines.reduce((n, l) => n + l.quantity, 0),
+        };
+      }),
+    ),
 
   // Sets an item to a counted quantity, recording the difference and why.
   adjust: permissionProcedure("stock:update")

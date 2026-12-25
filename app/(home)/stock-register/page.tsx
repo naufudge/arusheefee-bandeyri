@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { AlertTriangle, Boxes, CalendarCheck, ClipboardList, Download, PackageX, Plus, Search as SearchIcon, SquarePen } from "lucide-react";
+import { AlertTriangle, Boxes, CalendarCheck, ClipboardList, Download, PackageX, Plus, Search as SearchIcon, SquarePen, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,6 +12,7 @@ import { KpiCard, KpiSkeleton } from "@/components/Dashboard/KpiCard";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { StockItemDialog } from "@/components/stock/StockItemDialog";
 import { StockCountImport } from "@/components/stock/StockCountImport";
+import { ReturnStockDialog } from "@/components/stock/ReturnStockDialog";
 import { StockLevelMeter, StockStatusPill } from "@/components/stock/StockBits";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -22,6 +23,7 @@ import { formatNumberWithCommas } from "@/utils/helpers";
 type Filter = "all" | Exclude<StockStatus, "ok">;
 const qty = (n: number) => formatNumberWithCommas(n, false) ?? "0";
 const BUTTON = "inline-flex h-9 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium transition hover:bg-muted";
+const ICON_BUTTON = "inline-flex size-9 items-center justify-center rounded-md border bg-background transition hover:bg-muted";
 
 const StockRegisterPage = () => {
   const trpc = useTRPC();
@@ -29,6 +31,7 @@ const StockRegisterPage = () => {
   const hasAccess = useHasPermission(PERMISSIONS.STOCK_READ);
   const canCreate = useHasPermission(PERMISSIONS.STOCK_CREATE);
   const canUpdate = useHasPermission(PERMISSIONS.STOCK_UPDATE);
+  const canReturn = useHasPermission(PERMISSIONS.STOCK_RETURN);
   const canImport = useHasPermission(PERMISSIONS.STOCK_IMPORT);
   const canExport = useHasPermission(PERMISSIONS.STOCK_EXPORT);
 
@@ -82,25 +85,35 @@ const StockRegisterPage = () => {
           <h1 className="mt-1 text-3xl font-semibold tracking-tight">Stock Register</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
             Items kept in stock for office use. Completed Issue from stock GSRs take items out; stock purchases are
-            received in from their procurement.
+            received in from their procurement, and items handed back are returned to stock.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {canCreate && (
-            <StockItemDialog
+        <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:flex-nowrap">
+          {canReturn && items.length > 0 && (
+            <ReturnStockDialog
               trigger={
-                <button type="button" className={BUTTON}>
-                  <Plus className="size-4" />
-                  New item
+                <button type="button" aria-label="Return to stock" className={BUTTON}>
+                  <Undo2 className="size-4" />
+                  {/* Shorter on phones, so all four buttons fit on one row. */}
+                  <span className="sm:hidden">Return</span>
+                  <span className="hidden sm:inline">Return to stock</span>
                 </button>
               }
             />
           )}
           {canImport && <StockCountImport onImported={refresh} trigger={countButton} />}
+          {canCreate && (
+            <StockItemDialog
+              trigger={
+                <button type="button" aria-label="New item" title="New item" className={ICON_BUTTON}>
+                  <Plus className="size-4" />
+                </button>
+              }
+            />
+          )}
           {canExport && (
-            <a href="/api/stock/export" className={BUTTON}>
+            <a href="/api/stock/export" aria-label="Export to Excel" title="Export to Excel" className={ICON_BUTTON}>
               <Download className="size-4" />
-              Export
             </a>
           )}
         </div>
@@ -197,7 +210,7 @@ const StockRegisterPage = () => {
                   <th className="hidden h-9 w-48 px-3 font-medium sm:table-cell">Level</th>
                   <th className="h-9 px-3 text-right font-medium">On hand</th>
                   <th className="hidden h-9 px-3 text-right font-medium lg:table-cell">Last movement</th>
-                  {canUpdate && <th className="h-9 w-12 px-4 sm:px-5" aria-label="Actions" />}
+                  {(canUpdate || canReturn) && <th className="h-9 w-20 px-4 sm:px-5" aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -218,22 +231,41 @@ const StockRegisterPage = () => {
                     <td className="hidden px-3 py-2.5 text-right text-xs tabular-nums text-muted-foreground lg:table-cell">
                       {i.lastMovedAt ? format(new Date(i.lastMovedAt), "d MMM yyyy") : "—"}
                     </td>
-                    {canUpdate && (
-                      <td className="px-4 py-2.5 text-right sm:px-5">
-                        {/* z-10 lifts the button above the row link's overlay. */}
-                        <StockItemDialog
-                          item={i}
-                          trigger={
-                            <button
-                              type="button"
-                              aria-label={`Edit ${i.name}`}
-                              title="Edit"
-                              className="relative z-10 inline-flex align-middle text-muted-foreground transition hover:text-blue-600"
-                            >
-                              <SquarePen className="size-4" />
-                            </button>
-                          }
-                        />
+                    {(canUpdate || canReturn) && (
+                      <td className="px-4 py-2.5 sm:px-5">
+                        {/* z-10 lifts the buttons above the row link's overlay. */}
+                        <div className="flex items-center justify-end gap-3">
+                          {canReturn && (
+                            <ReturnStockDialog
+                              item={i}
+                              trigger={
+                                <button
+                                  type="button"
+                                  aria-label={`Return ${i.name} to stock`}
+                                  title="Return to stock"
+                                  className="relative z-10 inline-flex text-muted-foreground transition hover:text-blue-600"
+                                >
+                                  <Undo2 className="size-4" />
+                                </button>
+                              }
+                            />
+                          )}
+                          {canUpdate && (
+                            <StockItemDialog
+                              item={i}
+                              trigger={
+                                <button
+                                  type="button"
+                                  aria-label={`Edit ${i.name}`}
+                                  title="Edit"
+                                  className="relative z-10 inline-flex text-muted-foreground transition hover:text-blue-600"
+                                >
+                                  <SquarePen className="size-4" />
+                                </button>
+                              }
+                            />
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>

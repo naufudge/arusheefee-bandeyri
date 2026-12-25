@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadedAtSchema } from "../lib/edit-guard";
+import { RETURN_LINES_MAX } from "@/lib/stock";
 
 const name = z.string().trim().min(1, "Enter the item name").max(200);
 const wholeNumber = z.coerce.number().int("Use a whole number").min(0, "Can't be negative").max(10_000_000);
@@ -23,6 +24,20 @@ export const adjustStockSchema = z.object({
   counted: wholeNumber,
   date: z.coerce.date(),
   reason: z.string().trim().min(1, "Give a reason for the adjustment").max(500),
+});
+
+// Items handed back into stock, optionally against the issue GSR they came out on.
+export const returnStockSchema = z.object({
+  lines: z
+    .array(z.object({ stockItemId: cuid, quantity: wholeNumber.min(1, "Return at least 1") }))
+    .min(1, "Add an item to return.")
+    .max(RETURN_LINES_MAX)
+    .refine((lines) => new Set(lines.map((l) => l.stockItemId)).size === lines.length, "An item is listed twice."),
+  // A day's grace for time zones.
+  date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86_400_000, "The return date can't be in the future."),
+  returnedById: cuid,
+  gsrFormId: cuid.nullable().optional(),
+  note: z.string().trim().max(500).nullable().optional(),
 });
 
 // A stock purchase's GSR lines as received with its PO (procurement.receive).

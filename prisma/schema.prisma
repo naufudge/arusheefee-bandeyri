@@ -96,6 +96,8 @@ model Staff {
 
   // Stock movements this staff member recorded
   stockMovements StockMovement[] @relation("StockMovementCreatedBy")
+  // Stock this staff member handed back
+  returnedStock  StockMovement[] @relation("StockMovementReturnedBy")
 
   // Salary entries this staff member recorded
   createdSalaryEntries SalaryEntry[] @relation("SalaryCreatedBy")
@@ -574,6 +576,10 @@ model StockMovement {
   createdById String?
   createdBy   Staff?  @relation("StockMovementCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
+  // A return's: who handed the items back (createdBy recorded it).
+  returnedById String?
+  returnedBy   Staff?  @relation("StockMovementReturnedBy", fields: [returnedById], references: [id], onDelete: SetNull)
+
   createdAt DateTime @default(now())
 
   @@index([stockItemId, date])
@@ -590,6 +596,8 @@ enum StockMovementKind {
   ADJUSTMENT
   // A purchase order's receipt undone.
   RECEIPT_REVERSED
+  // Items handed back into stock, from an issue GSR or otherwise.
+  RETURN
 }
 
 enum GsrStockPurpose {

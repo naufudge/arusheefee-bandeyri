@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { AlertCircle, ChevronLeft, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
+import { AlertCircle, ChevronLeft, Pencil, SlidersHorizontal, Trash2, Undo2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
@@ -21,6 +21,7 @@ import {
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { StockItemDialog } from "@/components/stock/StockItemDialog";
 import { AdjustStockDialog } from "@/components/stock/AdjustStockDialog";
+import { ReturnStockDialog } from "@/components/stock/ReturnStockDialog";
 import { StockLevelMeter, StockStatusPill } from "@/components/stock/StockBits";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useToast } from "@/hooks/use-toast";
@@ -46,6 +47,7 @@ const StockItemPage = ({ params }: { params: Promise<{ id: string }> }) => {
   const { toast } = useToast();
   const hasAccess = useHasPermission(PERMISSIONS.STOCK_READ);
   const canUpdate = useHasPermission(PERMISSIONS.STOCK_UPDATE);
+  const canReturn = useHasPermission(PERMISSIONS.STOCK_RETURN);
   const canDelete = useHasPermission(PERMISSIONS.STOCK_DELETE);
 
   const { data: item, isLoading, error } = useQuery({ ...trpc.stock.get.queryOptions({ id }), enabled: hasAccess });
@@ -83,6 +85,17 @@ const StockItemPage = ({ params }: { params: Promise<{ id: string }> }) => {
               <ChevronLeft className="size-4" />
               Back
             </button>
+            {item && canReturn && (
+              <ReturnStockDialog
+                item={item}
+                trigger={
+                  <button type="button" className={BUTTON}>
+                    <Undo2 className="size-4" />
+                    Return
+                  </button>
+                }
+              />
+            )}
             {item && canUpdate && (
               <AdjustStockDialog
                 item={item}
@@ -169,7 +182,7 @@ const StockItemPage = ({ params }: { params: Promise<{ id: string }> }) => {
             </header>
             {ledger.length === 0 ? (
               <p className="px-4 py-6 text-center text-sm text-muted-foreground sm:px-5">
-                No movements yet. A stock count, receipt, issue or adjustment will show here.
+                No movements yet. A stock count, receipt, issue, return or adjustment will show here.
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -192,7 +205,12 @@ const StockItemPage = ({ params }: { params: Promise<{ id: string }> }) => {
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="font-medium">{MOVEMENT_LABEL[m.kind]}</div>
-                          {m.createdBy && <div className="text-[11px] text-muted-foreground">by {m.createdBy.name}</div>}
+                          {m.returnedBy && <div className="text-[11px] text-muted-foreground">from {m.returnedBy.name}</div>}
+                          {m.createdBy && (
+                            <div className="text-[11px] text-muted-foreground">
+                              {m.returnedBy ? "recorded by" : "by"} {m.createdBy.name}
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-2.5">
                           {m.gsrForm ? (

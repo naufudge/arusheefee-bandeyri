@@ -24,6 +24,7 @@ export type MovementInput = {
   gsrFormId?: string | null;
   procurementId?: string | null;
   actorId?: string | null;
+  returnedById?: string | null;
 };
 
 /** Moves stock in or out. Out-movements never take an item below zero. */
@@ -61,8 +62,98 @@ export async function applyMovement(tx: Tx, m: MovementInput) {
       gsrFormId: m.gsrFormId ?? null,
       procurementId: m.procurementId ?? null,
       createdById: m.actorId ?? null,
+      returnedById: m.returnedById ?? null,
     },
   });
+}
+
+// Movements that make up what an issue GSR still has out of stock.
+const GSR_OUT_KINDS: StockMovementKind[] = ["ISSUE", "ISSUE_REVERSED", "RETURN"];
+
+/** Per item, what each issue GSR still has out: issued, less reversals and returns. */
+export async function gsrOutstanding(tx: Tx, gsrFormIds?: string[]) {
+  const rows = await tx.stockMovement.groupBy({
+    by: ["gsrFormId", "stockItemId"],
+    where: { gsrFormId: gsrFormIds ? { in: gsrFormIds } : { not: null }, kind: { in: GSR_OUT_KINDS } },
+    _sum: { quantity: true },
+  });
+  const out = new Map<string, Map<string, number>>();
+  for (const r of rows) {
+    const n = -(r._sum.quantity ?? 0);
+    if (!r.gsrFormId || n <= 0) continue;
+    if (!out.has(r.gsrFormId)) out.set(r.gsrFormId, new Map());
+    out.get(r.gsrFormId)!.set(r.stockItemId, n);
+  }
+  return out;
+}
+
+/** Locks a GSR's row until the transaction ends, so its issues and returns are counted one at a time. */
+export async function lockGsr(tx: Tx, gsrFormId: string) {
+  await tx.$queryRaw`SELECT 1 FROM "gsr_forms" WHERE "id" = ${gsrFormId} FOR UPDATE`;
+}
+
+export type ReturnInput = {
+  lines: { stockItemId: string; quantity: number }[];
+  date: Date;
+  returnedById: string;
+  gsrFormId?: string | null;
+  note?: string | null;
+  actorId: string;
+};
+
+/**
+ * Puts items handed back into stock. Against an issue GSR, each item is
+ * capped at what that GSR still has out; the GSR row is locked first.
+ */
+export async function returnToStock(tx: Tx, r: ReturnInput) {
+  let reference: string | null = null;
+  if (r.gsrFormId) {
+    await lockGsr(tx, r.gsrFormId);
+    const gsr = await tx.gSRForm.findUnique({
+      where: { id: r.gsrFormId },
+      select: { gsrFormNum: true, status: true, stockPurpose: true },
+    });
+    if (!gsr) throw new TRPCError({ code: "NOT_FOUND", message: "That GSR no longer exists." });
+    if (gsr.stockPurpose !== "ISSUE" || gsr.status !== "COMPLETED") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `GSR ${gsr.gsrFormNum} isn't a completed Issue from stock GSR.` });
+    }
+    const out = (await gsrOutstanding(tx, [r.gsrFormId])).get(r.gsrFormId) ?? new Map<string, number>();
+    const names = new Map(
+      (await tx.stockItem.findMany({ where: { id: { in: r.lines.map((l) => l.stockItemId) } }, select: { id: true, name: true } })).map(
+        (i) => [i.id, i.name],
+      ),
+    );
+    for (const l of r.lines) {
+      const left = out.get(l.stockItemId) ?? 0;
+      if (l.quantity > left) {
+        const name = names.get(l.stockItemId) ?? "That item";
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: left
+            ? `GSR ${gsr.gsrFormNum} has only ${left} ${name} still out; ${l.quantity} can't be returned against it.`
+            : `GSR ${gsr.gsrFormNum} has no ${name} still out.`,
+        });
+      }
+    }
+    reference = `GSR ${gsr.gsrFormNum}`;
+  }
+  for (const l of r.lines) {
+    // applyMovement only checks out-movements, so a deleted item is caught here.
+    if (!(await tx.stockItem.findUnique({ where: { id: l.stockItemId }, select: { id: true } }))) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "A picked stock item no longer exists. Reload and try again." });
+    }
+    await applyMovement(tx, {
+      stockItemId: l.stockItemId,
+      kind: "RETURN",
+      quantity: l.quantity,
+      date: r.date,
+      reference,
+      note: r.note ?? null,
+      gsrFormId: r.gsrFormId ?? null,
+      actorId: r.actorId,
+      returnedById: r.returnedById,
+    });
+  }
 }
 
 type GsrForStock = {
@@ -99,28 +190,25 @@ export async function issueGsrStock(tx: Tx, gsr: GsrForStock, actorId: string) {
   }
 }
 
-/** Returns whatever a GSR took out of stock (e.g. before it's deleted). */
+/**
+ * Puts back whatever a GSR still has out of stock (e.g. before it's deleted).
+ * Items already returned against it count as back, so they aren't added twice.
+ */
 export async function reverseGsrStock(tx: Tx, gsr: Pick<GsrForStock, "id" | "gsrFormNum">, actorId: string, note: string) {
-  const net = await tx.stockMovement.groupBy({
-    by: ["stockItemId"],
-    where: { gsrFormId: gsr.id, kind: { in: ["ISSUE", "ISSUE_REVERSED"] } },
-    _sum: { quantity: true },
-  });
+  await lockGsr(tx, gsr.id);
+  const out = (await gsrOutstanding(tx, [gsr.id])).get(gsr.id) ?? new Map<string, number>();
   const date = new Date();
-  for (const row of net) {
-    const out = -(row._sum.quantity ?? 0);
-    if (out > 0) {
-      await applyMovement(tx, {
-        stockItemId: row.stockItemId,
-        kind: "ISSUE_REVERSED",
-        quantity: out,
-        date,
-        reference: `GSR ${gsr.gsrFormNum}`,
-        note,
-        gsrFormId: gsr.id,
-        actorId,
-      });
-    }
+  for (const [stockItemId, qty] of out) {
+    await applyMovement(tx, {
+      stockItemId,
+      kind: "ISSUE_REVERSED",
+      quantity: qty,
+      date,
+      reference: `GSR ${gsr.gsrFormNum}`,
+      note,
+      gsrFormId: gsr.id,
+      actorId,
+    });
   }
 }
 
