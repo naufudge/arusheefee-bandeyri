@@ -113,6 +113,9 @@ model Staff {
   // Asset moves this staff member recorded
   assetLocationChanges AssetLocationChange[] @relation("AssetLocationChangedBy")
 
+  teamsNotifications TeamsNotification[]
+  teamsRecipient     TeamsRecipient?
+
   // Approval timeline: every event this staff member triggered
   // (sent/verified/authorised/rejected) across PVs and petty cash.
   approvalEvents ApprovalEvent[] @relation("ApprovalActor")
@@ -802,6 +805,35 @@ model AppSetting {
   updatedAt DateTime @updatedAt
 
   @@map("app_settings")
+}
+
+// ----- Teams notifications -----
+// One row per request waiting on a person, so each is messaged once. Deleted
+// when the request stops waiting on them. See server/lib/teams-notify.ts.
+model TeamsNotification {
+  id      String @id @default(cuid())
+  staffId String
+  staff   Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  // Record and stage, e.g. "pv:<id>:PENDING_VERIFICATION".
+  itemKey String
+
+  createdAt DateTime  @default(now())
+  // Null until Teams accepts the message.
+  sentAt    DateTime?
+
+  @@unique([staffId, itemKey])
+  @@map("teams_notifications")
+}
+
+// A person's chat with the bot, or why it can't message them.
+model TeamsRecipient {
+  staffId        String    @id
+  staff          Staff     @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  conversationId String?
+  error          String?
+  failedAt       DateTime?
+
+  @@map("teams_recipients")
 }
 
 // ----- Asset register -----

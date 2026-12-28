@@ -25,7 +25,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
   - API routes (`app/api/**`) check `auth()` and `hasPermission` before doing anything.
   - Validate all input with zod on the server. Client-side validation is only a convenience.
   - Workflow actions check the status, the assigned signatory and a signature on file (`server/lib/approval.ts`).
-  - Keep secrets (`MMA_TOKEN`, database URL, Azure credentials) server-side only. Never use `NEXT_PUBLIC_` for them, and never log them.
+  - Keep secrets (`MMA_TOKEN`, database URL, Azure credentials, `TEAMS_BOT_CLIENT_SECRET`) server-side only. Never use `NEXT_PUBLIC_` for them, and never log them.
   - Don't send user or record data to third-party services.
   - Record workflow steps and identity changes (renumbering, signatory changes) as `ApprovalEvent` rows.
   - Use Prisma queries. Raw SQL only as tagged templates.
@@ -66,6 +66,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
 | `lib/assets.ts`, `server/lib/asset-photos.ts`, `components/asset/AssetPhotos.tsx` | Disposed assets (`isDeleted`) are hidden with `ACTIVE_ASSET` in every register, export, search and picker query, but not in numbering or uniqueness checks. Asset photos are `asset_photo` attachments (JPEG/PNG, re-encoded in the browser by `toUploadJpeg`); their add/remove re-checks the asset's neelan form under a lock |
 | `asset.move`, `components/asset/MoveAssetsDialog.tsx`, `LocationHistory.tsx` | After registration an asset's location changes only through `asset.move` (Update location on one asset, or a bulk move of up to `MOVE_ASSETS_MAX` ticked in the register, all or none): each one's present becomes its previous and an `AssetLocationChange` row is logged; assets already there are left alone. The edit form shows the locations read-only and `update` drops them. Import "Replace" (delete + create) copies the history to the new row and logs its own change |
 | `lib/salary.ts`, `server/routers/salary.ts`, `components/salary/` | Salary: one entry per month (`period` from its date), with an LT number and an amount per GL code; no approval workflow. New months start with the salary GL codes setting (`getSalaryGlCodes`, `settings:manage`). Listed in the PV register export (`server/lib/pv-register-export.ts`, blank Voucher No so the PV import skips them) and in Analytics |
+| `server/lib/pending.ts`, `server/lib/teams-notify.ts`, `server/lib/teams-bot.ts`, `teams-app/` | What's waiting for whom, and the Teams messages about it. `pending.ts` holds the rules the Pending Approvals page, its badge and the bot share. `instrumentation.ts` starts a check that runs every minute and messages people about anything new; `TeamsNotification` rows stop repeats. Approvals never wait on Teams. Off until the `TEAMS_BOT_*` values, a public https `NEXTAUTH_URL` and the switch in Settings → General are set. Messages carry no amounts or vendors. `docs/teams-bot-setup.md` is the admin's setup guide |
 | `proxy.ts` | Gates every page behind sign-in |
 
 ## Adding a module
@@ -77,7 +78,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
    - a status enum;
    - `ApprovalEventKind` values, with entries in all three tables in `event-display.ts`;
    - a `StatusPill` and an action bar;
-   - its pending items to `server/routers/approvals.ts` (`pendingCount`, `pending`, `history`) and to the Pending Approvals page.
+   - its pending items: a `pending…Where` function and an entry in `listPending` in `server/lib/pending.ts` (which also sends the Teams messages), used by `server/routers/approvals.ts` (`pendingCount`, `pending`, `history`) and the Pending Approvals page.
 5. If it belongs to a purchase, add a `procurementId` FK and a stage in `lib/procurement.ts`, and cover it in the switches in `server/routers/procurement.ts`. A stage recorded on the procurement rather than linked (the purchase order, the Bandeyri GSR approval) stays out of `PROCUREMENT_DOC_TYPES`.
 6. Add a sidebar entry in `components/layout/nav.ts`, for the register only. Create buttons live in the register. The global search's "Go to" list picks it up automatically.
 7. Make the records searchable:

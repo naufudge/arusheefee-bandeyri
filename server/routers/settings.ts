@@ -18,6 +18,7 @@ import {
   type ParentMinistry,
 } from "../lib/settings";
 import { resolveGlAccountIds } from "../lib/glAccounts";
+import { TEAMS_ENABLED_KEY, sendTeamsTest, teamsStatus } from "../lib/teams-notify";
 import { glCodeSchema } from "../schemas/glAccount.schema";
 import { hasAnyPermission } from "@/lib/permissions";
 import { detectPdfImage } from "@/lib/image-check";
@@ -129,6 +130,33 @@ export const settingsRouter = router({
       );
       return getParentMinistry(ctx.prisma);
     }),
+
+  // Teams messages about pending requests. Names what's missing from the
+  // setup, never its values.
+  teamsNotifications: permissionProcedure("settings:manage").query(({ ctx }) => teamsStatus(ctx.prisma)),
+
+  setTeamsNotifications: permissionProcedure("settings:manage")
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const { missing } = await teamsStatus(ctx.prisma);
+      if (input.enabled && missing.length > 0) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `The bot isn't set up yet. Missing: ${missing.join(", ")}.` });
+      }
+      const value = input.enabled ? "on" : "off";
+      await ctx.prisma.appSetting.upsert({
+        where: { key: TEAMS_ENABLED_KEY },
+        create: { key: TEAMS_ENABLED_KEY, value },
+        update: { value },
+      });
+      return { enabled: input.enabled };
+    }),
+
+  // Only ever to the person asking.
+  sendTeamsTest: permissionProcedure("settings:manage").mutation(async ({ ctx }) => {
+    const result = await sendTeamsTest(ctx.prisma, ctx.session.user.id);
+    if (!result.ok) throw new TRPCError({ code: "BAD_REQUEST", message: result.reason });
+    return { sent: true };
+  }),
 
   // The office stamp is only handed out to settings managers here; CEA PDFs
   // get it from cea.pdfPayload once a form is signed.

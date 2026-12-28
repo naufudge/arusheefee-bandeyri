@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Banknote, Building2, FileStack, Landmark, Percent, Stamp, Trash2, Upload } from "lucide-react";
 import { SalaryGlCodesEditor } from "@/components/salary/SalaryGlCodesEditor";
+import { TeamsNotificationsCard } from "@/components/Settings/TeamsNotificationsCard";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -114,6 +115,7 @@ const GeneralSettingsPage = () => {
       <ParentMinistryCard />
       <AssetCodingCard />
       <CeaSettingsCard />
+      <TeamsNotificationsCard />
 
       {/* Also editable from the Salary page's settings icon. */}
       <section className="mt-6 max-w-2xl rounded-md border bg-card">

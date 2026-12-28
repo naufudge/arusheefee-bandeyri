@@ -8,6 +8,17 @@ import { formNumRange } from "@/lib/asset-creation";
 import { hasPermission } from "@/lib/permissions";
 import { PO_FILE_TYPES } from "@/lib/procurement";
 import { openRecurringRequestWhere } from "../lib/recurring-payment";
+import {
+  derivePcRole,
+  pendingAssetCreationWhere,
+  pendingFiyesWhere,
+  pendingGsrWhere,
+  pendingNeelanWhere,
+  pendingPcReconWhere,
+  pendingPcRoleWhere,
+  pendingPriceEvalWhere,
+  pendingPvWhere,
+} from "../lib/pending";
 import { RECURRING_FILE_TYPES, periodHref, periodLabel } from "@/lib/recurring-payment";
 
 // The "did the user act on this" history filter — explicitly excludes
@@ -42,116 +53,6 @@ const HISTORY_KINDS = [
   "NEELAN_SENT",
   "NEELAN_REJECTED",
 ] as const;
-
-// "Currently waiting on this user at the current stage" — strict reading
-// of pending. The status check pairs with the assignee check so users
-// assigned to later stages don't see PVs that haven't reached them yet.
-function pendingPvWhere(userId: string) {
-  return {
-    OR: [
-      { status: "PENDING_VERIFICATION" as const, verifiedById: userId },
-      { status: "PENDING_AUTHORISATION_ONE" as const, authorisedByOneId: userId },
-      { status: "PENDING_AUTHORISATION_TWO" as const, authorisedByTwoId: userId },
-    ],
-  };
-}
-
-// `rejectedAt: null` so a row the user has already rejected isn't shown
-// back to them as still pending — it'll re-appear if anyone re-approves
-// it (which resets `rejectedAt` in the approveRole resolver).
-// Imported (system-approved) records name people without needing them to
-// sign, so their roles never wait on anyone.
-function pendingPcRoleWhere(userId: string) {
-  const imported = { is: { systemApproved: true } };
-  return {
-    staffId: userId,
-    isApproved: false,
-    rejectedAt: null,
-    NOT: [
-      { handledFor: imported },
-      { procurementApprovedFor: imported },
-      { budgetCheckedFor: imported },
-      { balanceHandedOverFor: imported },
-      { balanceCollectedFor: imported },
-    ],
-  };
-}
-
-// Price evaluations awaiting this user's signature at the current stage.
-function pendingPriceEvalWhere(userId: string) {
-  return {
-    OR: [
-      { status: "PENDING_BUDGET_CHECK" as const, budgetCheckedById: userId },
-      { status: "PENDING_CHECK" as const, checkedById: userId },
-      { status: "PENDING_APPROVAL" as const, approvedById: userId },
-    ],
-  };
-}
-
-// Asset creation sets awaiting this user's signature at the current stage.
-function pendingAssetCreationWhere(userId: string) {
-  return {
-    OR: [
-      { status: "PENDING_AUTHORIZATION" as const, authorizedById: userId },
-      { status: "PENDING_SAP_UPDATE" as const, sapUpdatedById: userId },
-    ],
-  };
-}
-
-// GSR forms awaiting this user: authorisation, then (optional) receipt.
-function pendingGsrWhere(userId: string) {
-  return {
-    OR: [
-      { status: "PENDING_AUTHORIZATION" as const, authorizedById: userId },
-      { status: "PENDING_RECEIPT" as const, receivedById: userId },
-    ],
-  };
-}
-
-// Petty cash reconciliation reports awaiting this user's check or
-// authorisation.
-function pendingPcReconWhere(userId: string) {
-  return {
-    OR: [
-      { status: "PENDING_CHECK" as const, checkedById: userId },
-      { status: "PENDING_AUTHORIZATION" as const, authorizedById: userId },
-    ],
-  };
-}
-
-// Fiyes returns awaiting this user's approval.
-function pendingFiyesWhere(userId: string) {
-  return { status: "PENDING_APPROVAL" as const, approvedById: userId };
-}
-
-// Neelan forms awaiting this user's check or last signature. The FE step is
-// an upload, not a signature, so it isn't anyone's pending approval.
-function pendingNeelanWhere(userId: string) {
-  return {
-    OR: [
-      { status: "PENDING_CHECK" as const, checkedById: userId },
-      { status: "PENDING_SEND" as const, sentById: userId },
-    ],
-  };
-}
-
-// Which of the five back-relations on PettyCashStaff is set tells us the
-// role name. Exactly one is non-null per row (enforced by the unique FKs
-// on the PettyCash side).
-function derivePcRole(row: {
-  handledFor: { id: string } | null;
-  procurementApprovedFor: { id: string } | null;
-  budgetCheckedFor: { id: string } | null;
-  balanceHandedOverFor: { id: string } | null;
-  balanceCollectedFor: { id: string } | null;
-}): PCRole | null {
-  if (row.handledFor) return "handledBy";
-  if (row.procurementApprovedFor) return "procurementApprovedBy";
-  if (row.budgetCheckedFor) return "budgetCheckedBy";
-  if (row.balanceHandedOverFor) return "balanceHandedOverBy";
-  if (row.balanceCollectedFor) return "balanceCollectedBy";
-  return null;
-}
 
 /**
  * Payment requests waiting for a PV, oldest first: received procurement POs
