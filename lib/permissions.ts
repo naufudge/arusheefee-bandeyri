@@ -254,7 +254,8 @@ export const PERMISSION_GROUPS: {
       {
         key: PERMISSIONS.PV_UPDATE,
         label: "Edit voucher",
-        description: "Modify an existing voucher's details.",
+        description:
+          "Modify a voucher's details and send it for verification. Once it's approved, enter its document numbers, parking and clearing details.",
       },
       {
         key: PERMISSIONS.PV_DELETE,
@@ -275,7 +276,7 @@ export const PERMISSION_GROUPS: {
         key: PERMISSIONS.PV_POST,
         label: "Post voucher",
         description:
-          "Post an approved voucher, stamping the poster's signature and posting date onto the PDF. Also unpost a posted voucher back to Approved, with an optional reason on its timeline.",
+          "Post an approved voucher once it's parked, stamping the poster's signature and posting date onto the PDF. Also unpost a posted voucher back to Approved, with an optional reason on its timeline.",
       },
       {
         key: PERMISSIONS.PV_EDIT_LOCKED,
@@ -352,7 +353,7 @@ export const PERMISSION_GROUPS: {
       {
         key: PERMISSIONS.ASSET_UPDATE,
         label: "Edit asset",
-        description: "Modify an existing asset's details.",
+        description: "Modify an asset's details and change its location, one at a time or in bulk.",
       },
       {
         key: PERMISSIONS.ASSET_DELETE,

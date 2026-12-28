@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Search as SearchIcon, X } from "lucide-react";
+import { Highlight } from "@/components/search/result-row";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +18,27 @@ import {
   PERMISSION_GROUPS,
   type Permission,
 } from "@/lib/permissions";
+
+const wordsOf = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+const ALL_KEYS = PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => p.key));
+
+// What a search looks through: the module, the name, what it allows and its key.
+const SEARCH_WORDS = new Map(
+  PERMISSION_GROUPS.flatMap((g) =>
+    g.permissions.map((p) => [p.key, wordsOf(`${g.label} ${p.label} ${p.description} ${p.key}`)] as const),
+  ),
+);
+
+/**
+ * Permissions matching every word typed. Words match from their start, so
+ * "PO" finds purchase orders but not "export" or "report".
+ */
+const searchGroups = (words: string[]) =>
+  PERMISSION_GROUPS.map((g) => ({
+    ...g,
+    permissions: g.permissions.filter((p) => words.every((w) => SEARCH_WORDS.get(p.key)!.some((x) => x.startsWith(w)))),
+  })).filter((g) => g.permissions.length > 0);
 
 interface RoleDialogProps {
   trigger: React.ReactNode;
@@ -48,6 +70,7 @@ const RoleDialog: React.FC<RoleDialogProps> = ({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState("");
 
   // Reset form whenever the dialog opens (or the underlying role changes).
   // Synchronous setState here is intentional — we sync local form state to
@@ -58,6 +81,7 @@ const RoleDialog: React.FC<RoleDialogProps> = ({
       setName(role?.name ?? "");
       setDescription(role?.description ?? "");
       setSelected(new Set(role?.permissions ?? []));
+      setQuery("");
     }
   }, [open, role]);
 
@@ -103,15 +127,21 @@ const RoleDialog: React.FC<RoleDialogProps> = ({
     });
   };
 
-  const selectAll = () => {
-    const all = new Set<string>();
-    for (const group of PERMISSION_GROUPS) {
-      for (const p of group.permissions) all.add(p.key);
-    }
-    setSelected(all);
-  };
+  const words = wordsOf(query);
+  const searching = words.length > 0;
+  const groups = searching ? searchGroups(words) : PERMISSION_GROUPS;
+  const shownKeys = groups.flatMap((g) => g.permissions.map((p) => p.key));
 
-  const clearAll = () => setSelected(new Set());
+  // Both act on what's listed, so a search never changes permissions it hides.
+  const setShown = (on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(searching ? prev : []);
+      for (const key of shownKeys) {
+        if (on) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
 
   const handleSubmit = () => {
     if (!name.trim()) {
@@ -138,15 +168,18 @@ const RoleDialog: React.FC<RoleDialogProps> = ({
     }
   };
 
-  const allCount = PERMISSION_GROUPS.reduce(
-    (n, g) => n + g.permissions.length,
-    0,
-  );
-
   return (
     <Dialog open={open} onOpenChange={(o) => !isSubmitting && setOpen(o)}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-w-2xl gap-0 p-0 sm:rounded-md">
+      <DialogContent
+        className="max-w-2xl gap-0 p-0 sm:rounded-md"
+        // Escape clears a search first, so it can't throw away ticked changes.
+        onEscapeKeyDown={(e) => {
+          if (!query) return;
+          e.preventDefault();
+          setQuery("");
+        }}
+      >
         {/* Header */}
         <div className="border-b px-6 py-5">
           <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
@@ -162,7 +195,7 @@ const RoleDialog: React.FC<RoleDialogProps> = ({
         </div>
 
         {/* Body */}
-        <div className="max-h-[60vh] overflow-auto px-6 py-6">
+        <div className="h-[60vh] overflow-auto px-6 py-6">
           <div className="grid gap-5">
             <div className="grid gap-1.5">
               <label className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
@@ -194,41 +227,80 @@ const RoleDialog: React.FC<RoleDialogProps> = ({
               />
             </div>
 
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-                  Permissions{" "}
-                  <span className="ml-1 font-mono normal-case tracking-normal">
-                    ({selected.size}/{allCount})
-                  </span>
-                </label>
-                <div className="flex items-center gap-3 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={selectAll}
-                    className="font-medium text-muted-foreground transition hover:text-foreground"
-                  >
-                    Select all
-                  </button>
-                  <span className="text-muted-foreground/40">·</span>
-                  <button
-                    type="button"
-                    onClick={clearAll}
-                    className="font-medium text-muted-foreground transition hover:text-foreground"
-                  >
-                    Clear
-                  </button>
+            {/* As tall as the scroll area, so a short result list doesn't
+                move the search box while typing. */}
+            <div className="min-h-[calc(60vh-1.5rem)]">
+              <div className="sticky -top-6 z-10 -mx-6 bg-background px-6 pb-3 pt-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                    Permissions{" "}
+                    <span className="ml-1 font-mono normal-case tracking-normal">
+                      ({selected.size}/{ALL_KEYS.length})
+                    </span>
+                  </div>
+                  {shownKeys.length > 1 && (
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setShown(true)}
+                        className="font-medium text-muted-foreground transition hover:text-foreground"
+                      >
+                        {searching ? `Select these ${shownKeys.length}` : "Select all"}
+                      </button>
+                      <span className="text-muted-foreground/40">·</span>
+                      <button
+                        type="button"
+                        onClick={() => setShown(false)}
+                        className="font-medium text-muted-foreground transition hover:text-foreground"
+                      >
+                        {searching ? "Clear these" : "Clear"}
+                      </button>
+                    </div>
+                  )}
                 </div>
+                <div className="relative mt-2">
+                  <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search permissions, e.g. delete voucher"
+                    aria-label="Search permissions"
+                    autoComplete="off"
+                    className="h-9 px-9 text-sm"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery("")}
+                      aria-label="Clear search"
+                      // Escape does the same; Tab goes straight to the results.
+                      tabIndex={-1}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1.5 text-muted-foreground transition hover:text-foreground"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
+                <p className="sr-only" aria-live="polite">
+                  {searching ? `${shownKeys.length} permissions found` : ""}
+                </p>
               </div>
 
-              <div className="mt-3 grid gap-4">
-                {PERMISSION_GROUPS.map((group) => (
+              {groups.length === 0 && (
+                <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+                  No permission matches &ldquo;{query.trim()}&rdquo;. Try a module name, or a word like edit, export or
+                  lock.
+                </p>
+              )}
+
+              <div className="grid gap-4">
+                {groups.map((group) => (
                   <div
                     key={group.label}
                     className="rounded-md border bg-background"
                   >
                     <div className="border-b px-4 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-                      {group.label}
+                      <Highlight text={group.label} query={words} />
                     </div>
                     <ul className="divide-y">
                       {group.permissions.map((perm) => {
@@ -244,10 +316,10 @@ const RoleDialog: React.FC<RoleDialogProps> = ({
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="text-sm font-medium leading-tight">
-                                  {perm.label}
+                                  <Highlight text={perm.label} query={words} />
                                 </div>
                                 <div className="mt-0.5 text-xs text-muted-foreground">
-                                  {perm.description}
+                                  <Highlight text={perm.description} query={words} />
                                 </div>
                               </div>
                               <code className="font-mono text-[10px] text-muted-foreground/60">

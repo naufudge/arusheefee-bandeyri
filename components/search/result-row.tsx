@@ -54,11 +54,14 @@ const THAANA = /[ހ-޿]/;
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Marks each occurrence of the query, like a highlighter on a ledger. */
-export function Highlight({ text, query }: { text: string; query: string }) {
-  const q = query.trim();
+/**
+ * Marks each occurrence of the query, like a highlighter on a ledger. An
+ * array marks each of its words where a word starts with it.
+ */
+export function Highlight({ text, query }: { text: string; query: string | string[] }) {
+  const q = Array.isArray(query) ? query.map(escapeRegExp).join("|") : escapeRegExp(query.trim());
   if (!q) return <>{text}</>;
-  const parts = text.split(new RegExp(`(${escapeRegExp(q)})`, "ig"));
+  const parts = text.split(new RegExp(Array.isArray(query) ? `\\b(${q})` : `(${q})`, "ig"));
   return (
     <>
       {parts.map((part, i) =>
