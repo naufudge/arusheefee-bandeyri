@@ -67,13 +67,13 @@ function usePvForm(pv?: any) {
   let formConfig = {};
   if (pv) {
     // Transform tRPC response format to form format
-    // tRPC returns: invoices, clearingDocNum/Date, preparedBy as Staff relation
-    // Form expects: invoiceDetails, clearingDoc.num/date, preparedBy as {name, designation}
+    // tRPC returns: invoices, preparedBy as Staff relation
+    // Form expects: invoiceDetails, preparedBy as {name, designation}
     const invoiceDetails = (pv.invoices || pv.invoiceDetails || []).map(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (inv: any) => ({
+        invoiceId: inv.id,
         comments: inv.comments,
-        documentNumber: inv.documentNum || "",
         invoiceNumber: inv.invoiceNumber || "",
         invoiceDate: inv.invoiceDate ? new Date(inv.invoiceDate) : null,
         invoiceTotal: inv.invoiceTotal,
@@ -119,20 +119,7 @@ function usePvForm(pv?: any) {
 
       poNum: pv.poNum || "",
       paymentMethod: pv.paymentMethod,
-      parkedDate: pv.parkedDate ? new Date(pv.parkedDate) : null,
       postingDate: pv.postingDate ? new Date(pv.postingDate) : null,
-      clearingDoc: {
-        num:
-          pv.clearingDocNum?.toString() ||
-          pv.clearingDoc?.num?.toString() ||
-          "",
-        date: pv.clearingDocDate
-          ? new Date(pv.clearingDocDate)
-          : pv.clearingDoc?.date
-            ? new Date(pv.clearingDoc.date)
-            : null,
-      },
-      transferNum: pv.transferNum || "",
       isPettyCashReimbursement: pv.isPettyCashReimbursement ?? false,
     };
 
@@ -158,7 +145,6 @@ function usePvForm(pv?: any) {
         invoiceDetails: [
           {
             comments: "",
-            documentNumber: "",
             invoiceNumber: "",
             invoiceDate: new Date(),
             invoiceTotal: 0,
@@ -181,10 +167,7 @@ function usePvForm(pv?: any) {
 
         poNum: "",
         paymentMethod: "",
-        parkedDate: null,
         postingDate: null,
-        clearingDoc: { num: "", date: null },
-        transferNum: "",
         isPettyCashReimbursement: false,
       },
     };
@@ -312,7 +295,6 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
       "invoiceDetails",
       fromForms.invoices.map((inv) => ({
         comments: inv.comments,
-        documentNumber: "",
         invoiceNumber: inv.invoiceNumber ?? "",
         invoiceDate: new Date(),
         invoiceTotal: amount,
@@ -480,11 +462,15 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
   // Update PV mutation
   const updateMutation = useMutation(
     trpc.pv.update.mutationOptions({
-      onSuccess: (data) => {
+      onSuccess: async (data) => {
+        const unparked = pv?.status === "APPROVED" && pv?.parkedDate && !data.parkedDate;
         toast({
           title: "Success",
-          description: `Successfully updated PV ${data.pvNum}!${joinedNote(data.procurement, pv?.procurementId)}`,
+          description: `Successfully updated PV ${data.pvNum}!${joinedNote(data.procurement, pv?.procurementId)}${unparked ? " It's no longer parked: the new invoice needs a document number." : ""}`,
         });
+        // The form follows the saved PV (its version and its invoices' new
+        // ids), so another save waits for it.
+        await queryClient.invalidateQueries({ queryKey: trpc.pv.pathKey() });
         setSubmitBtnState(true);
       },
       onError: (error) => {
@@ -553,13 +539,9 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
     if (values.exchangeRate != null) setValue("exchangeRate", values.exchangeRate, { shouldDirty: true });
     if (values.poNum != null) setValue("poNum", values.poNum, { shouldDirty: true });
     if (values.paymentMethod != null) setValue("paymentMethod", values.paymentMethod, { shouldDirty: true });
-    if (values.transferNum != null) setValue("transferNum", values.transferNum, { shouldDirty: true });
     if (values.isPettyCashReimbursement != null) {
       setValue("isPettyCashReimbursement", values.isPettyCashReimbursement, { shouldDirty: true });
     }
-
-    // Form nests clearingDoc; template stores it flat — translate.
-    if (values.clearingDocNum != null) setValue("clearingDoc.num", values.clearingDocNum, { shouldDirty: true });
 
     // Signatories: template stores IDs (stable); form uses name +
     // designation. Look each one up; skip + count if the staff has
@@ -589,14 +571,13 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
     }
 
     // Invoices: the template's lines take its comments, totals and GL, but
-    // each keeps the PV's own invoice number, date and document number (a
-    // template never changes those). Lines past the template's are kept.
+    // each keeps the PV's own invoice number and date (a template never
+    // changes those). Lines past the template's are kept.
     if (values.invoiceDetails && values.invoiceDetails.length > 0) {
       const current = getValue("invoiceDetails") ?? [];
       const lines = values.invoiceDetails.map((t, i) => {
         const own = current[i] ?? {
           comments: "",
-          documentNumber: "",
           invoiceNumber: "",
           invoiceDate: new Date(),
           invoiceTotal: 0,
@@ -643,7 +624,6 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
           "invoiceDetails",
           fromRecurring.invoices.map((inv) => ({
             comments: inv.comments,
-            documentNumber: "",
             invoiceNumber: inv.invoiceNumber ?? "",
             invoiceDate: new Date(),
             invoiceTotal: 0,
@@ -699,11 +679,9 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
     if (typeof v.exchangeRate === "number") result.exchangeRate = v.exchangeRate;
     if (isNonEmptyStr(v.poNum)) result.poNum = v.poNum;
     if (isNonEmptyStr(v.paymentMethod)) result.paymentMethod = v.paymentMethod;
-    if (isNonEmptyStr(v.transferNum)) result.transferNum = v.transferNum;
     // Saved ticked or not, so applying a template also clears a tick left
     // by another one (a stray tick would count the PV as a petty cash top-up).
     result.isPettyCashReimbursement = !!v.isPettyCashReimbursement;
-    if (isNonEmptyStr(v.clearingDoc?.num)) result.clearingDocNum = v.clearingDoc.num;
 
     const idFor = (name: string | undefined) => findStaffId(name);
     const preparedId = idFor(v.preparedBy?.name);
@@ -731,7 +709,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
       );
       return hasComments || hasTotal || hasGL;
     });
-    // Each line's invoice number, date and document number stay with the PV.
+    // Each line's invoice number and date stay with the PV.
     if (invoices.length > 0) {
       result.invoiceDetails = invoices.map((inv) => ({
         comments: inv.comments,
@@ -775,8 +753,8 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
 
       // Transform invoiceDetails to invoices
       invoices: values.invoiceDetails.map((invoice) => ({
+        id: invoice.invoiceId,
         comments: invoice.comments,
-        documentNum: invoice.documentNumber || null,
         invoiceNumber: invoice.invoiceNumber || null,
         invoiceDate: invoice.invoiceDate,
         invoiceTotal: invoice.invoiceTotal,
@@ -789,11 +767,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
 
       poNum: values.poNum || null,
       paymentMethod: values.paymentMethod,
-      parkedDate: values.parkedDate,
       postingDate: values.postingDate,
-      clearingDocNum: values.clearingDoc?.num || null,
-      clearingDocDate: values.clearingDoc?.date,
-      transferNum: values.transferNum || null,
       isPettyCashReimbursement: values.isPettyCashReimbursement ?? false,
     };
 
@@ -859,9 +833,10 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
             />
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
             <PvInputField control={control} name={"agency"} label="Agency" />
             <PvInputField control={control} name={"date"} label="Date" />
+            <PvInputField control={control} name={"poNum"} label="PO Number" />
           </div>
 
           <div className="mt-4">
@@ -871,9 +846,8 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
             <PvInputField
               control={control}
-              name={"poNum"}
-              label="PO Number"
-              description="The PV is added to the procurement or recurring payment with this PO number."
+              name={"paymentMethod"}
+              label="Payment Method"
             />
             <PVDropDownField
               control={control}
@@ -918,9 +892,9 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
           {fields.map((item, index) => (
             <div
               key={item.id}
-              className="mb-6 grid grid-cols-4 gap-4 rounded-md border bg-card p-6"
+              className="mb-6 grid grid-cols-3 gap-4 rounded-md border bg-card p-6"
             >
-              <div className="col-span-4 flex items-center justify-between border-b pb-4">
+              <div className="col-span-3 flex items-center justify-between border-b pb-4">
                 <div className="flex items-center gap-3">
                   <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
                     Invoice
@@ -947,7 +921,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
                 control={control}
                 name={`invoiceDetails.${index}.comments`}
                 label="Comments"
-                className="flex flex-col gap-2 col-span-4"
+                className="flex flex-col gap-2 col-span-3"
               />
 
               {/* Invoice Date */}
@@ -956,14 +930,6 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
                 name={`invoiceDetails.${index}.invoiceDate`}
                 label="Invoice Date"
                 className="flex flex-col justify-start gap-2"
-              />
-
-              {/* Document Number */}
-              <PvInputField
-                control={control}
-                name={`invoiceDetails.${index}.documentNumber`}
-                label="Document Number"
-                className="flex flex-col gap-2"
               />
 
               {/* Invoice Number */}
@@ -985,7 +951,7 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
 
               {/* GL Section */}
               <GLForm
-                className="col-span-4"
+                className="col-span-3"
                 nestIndex={index}
                 control={control}
                 setValue={setValue}
@@ -999,7 +965,6 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
             onClick={() => {
               append({
                 comments: "",
-                documentNumber: "",
                 invoiceNumber: "",
                 invoiceDate: new Date(),
                 invoiceTotal: 0,
@@ -1132,71 +1097,30 @@ const PvForm: React.FC<PvFormProps> = ({ pv, procurementId, prefill, recurringPe
           </section>
         )}
 
-        <section className="rounded-md border bg-card p-6">
-          <div className="mb-5">
-            <h2 className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-              Payment &amp; Clearing
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Disbursement and document tracking details
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-3">
-            <PvInputField
-              control={control}
-              name={"paymentMethod"}
-              label="Payment Method"
-            />
-            <PvInputField
-              control={control}
-              name={"parkedDate"}
-              label="Parking Date"
-            />
-            {/* Posting Date is no longer entered here — it's recorded
-                automatically when a user posts the PV (see the Post action). */}
-            <PvInputField
-              control={control}
-              name={"clearingDoc.num"}
-              label="Clearing Doc. Number"
-            />
-            <PvInputField
-              control={control}
-              name={"clearingDoc.date"}
-              label="Clearing Doc. Date"
-            />
-            <PvInputField
-              control={control}
-              name={"transferNum"}
-              label="Transfer Number"
-            />
-          </div>
-
-          <Controller
-            control={control}
-            name="isPettyCashReimbursement"
-            render={({ field }) => (
-              <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-md border bg-background p-3 transition hover:bg-muted/40">
-                <input
-                  type="checkbox"
-                  checked={!!field.value}
-                  onChange={(e) => field.onChange(e.target.checked)}
-                  className="mt-0.5 size-4 accent-primary"
-                />
-                <span className="flex flex-col gap-0.5">
-                  <span className="text-sm font-medium">
-                    Petty Cash Reimbursement
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    This voucher reimburses / tops up the petty cash float. It
-                    appears as a &ldquo;Received&rdquo; row in the petty cash
-                    register export.
-                  </span>
+        <Controller
+          control={control}
+          name="isPettyCashReimbursement"
+          render={({ field }) => (
+            <label className="flex cursor-pointer items-start gap-3 rounded-md border bg-card p-4 transition hover:bg-muted/40">
+              <input
+                type="checkbox"
+                checked={!!field.value}
+                onChange={(e) => field.onChange(e.target.checked)}
+                className="mt-0.5 size-4 accent-primary"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium">
+                  Petty Cash Reimbursement
                 </span>
-              </label>
-            )}
-          />
-        </section>
+                <span className="text-xs text-muted-foreground">
+                  This voucher reimburses / tops up the petty cash float. It
+                  appears as a &ldquo;Received&rdquo; row in the petty cash
+                  register export.
+                </span>
+              </span>
+            </label>
+          )}
+        />
 
         {/* Reference documents — queued in create mode (uploaded after the
             PV is created so we have an id), live in edit mode. Delete is

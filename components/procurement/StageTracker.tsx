@@ -16,8 +16,10 @@ const NODE: Record<StageState, string> = {
   empty: "border-dashed border-muted-foreground/40 bg-background text-muted-foreground/60",
 };
 
-// One column per stage on desktop (an asset purchase has eight).
+// One column per stage on desktop (an asset purchase has eight). A lone stage
+// (a recurring payment that needs no documents) is centred at every width.
 const COLS: Record<number, string> = {
+  1: "grid-cols-1",
   3: "sm:grid-cols-3",
   4: "sm:grid-cols-4",
   5: "sm:grid-cols-5",
@@ -106,7 +108,13 @@ export function StepTracker({
         const state = stage.state;
         const prevDone = i > 0 && stages[i - 1].state === "done";
         return (
-          <li key={stage.key} className="relative flex flex-col items-start sm:items-center sm:text-center">
+          <li
+            key={stage.key}
+            className={cn(
+              "relative flex flex-col items-start sm:items-center sm:text-center",
+              stages.length === 1 && "items-center text-center",
+            )}
+          >
             {/* Connector to the previous stage (desktop only). */}
             {i > 0 && (
               <span

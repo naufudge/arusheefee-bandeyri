@@ -46,6 +46,7 @@ export async function buildPvRegisterWorkbook(
       where: { pvNum: { contains: year } },
       include: {
         invoices: {
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           include: {
             glDetails: { include: { glAccount: { select: { code: true } } } },
           },

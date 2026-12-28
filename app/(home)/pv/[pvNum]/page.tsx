@@ -1,6 +1,6 @@
 "use client";
 
-import React, { use } from "react";
+import React, { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -31,6 +31,8 @@ import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import DownloadPdf from "@/components/pv/DownloadPdf";
 import { ProcurementDocuments } from "@/components/pv/ProcurementDocuments";
 import VoucherCard from "@/components/pv/VoucherCard";
+import { ParkingDialog } from "@/components/pv/ParkingDialog";
+import { canTrack, isToPark } from "@/lib/pv-tracking";
 import { cn } from "@/lib/utils";
 import { isForeignCurrency, toMvr } from "@/utils/currency";
 
@@ -82,6 +84,7 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
   const queryClient = useQueryClient();
   const canUploadAttachments = useHasPermission(PERMISSIONS.ATTACHMENT_UPLOAD);
   const canDeleteAttachments = useHasPermission(PERMISSIONS.ATTACHMENT_DELETE);
+  const [trackOpen, setTrackOpen] = useState(false);
 
   const {
     data: pv,
@@ -190,7 +193,7 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
         {/* Meta row */}
         {pv && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground sm:mt-4 sm:gap-x-5">
-            <StatusPill status={pv.status} />
+            <StatusPill status={pv.status} parked={pv.parkedDate != null} />
             <ProcurementChip procurement={pv.procurement} />
             <RecurringPaymentChip period={pv.recurringPaymentPeriod} />
             <span className="italic tabular-nums text-foreground">
@@ -261,6 +264,8 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
                       verifiedById={pv.verifiedById}
                       authorisedByOneId={pv.authorisedByOneId}
                       authorisedByTwoId={pv.authorisedByTwoId}
+                      toPark={isToPark(pv)}
+                      onPark={() => setTrackOpen(true)}
                     />
                   </div>
                 </div>
@@ -269,7 +274,8 @@ const PvDetailPage = ({ params }: { params: Promise<{ pvNum: string }> }) => {
 
             {/* Left column — primary content */}
             <div className="space-y-4 sm:space-y-6 lg:col-span-2">
-              <VoucherCard pv={pv} />
+              <VoucherCard pv={pv} onTrack={canUpdate && canTrack(pv.status) ? () => setTrackOpen(true) : undefined} />
+              <ParkingDialog pv={pv} open={trackOpen} onOpenChange={setTrackOpen} />
 
               {/* Invoices */}
               <section className="rounded-md border bg-card">

@@ -23,7 +23,7 @@ const templateInvoiceSchema = z.object({
 
 /**
  * The pre-defined PV fields a template stores. Every field is optional.
- * The PV number, its dates and its invoice numbers are left out: they
+ * The PV number, its dates, invoice numbers and clearing details are left out: they
  * belong to each PV, so a template never stores or fills them (zod strips
  * them, also from templates saved before). Staff are referenced by ID
  * (stable across renames).
@@ -40,8 +40,6 @@ export const templateValuesSchema = z.object({
 
   poNum: z.string().optional().nullable(),
   paymentMethod: z.string().optional(),
-  clearingDocNum: z.string().optional().nullable(),
-  transferNum: z.string().optional().nullable(),
   // Plain boolean, not coerced: z.coerce.boolean() would read "false" as true.
   isPettyCashReimbursement: z.boolean().optional(),
 

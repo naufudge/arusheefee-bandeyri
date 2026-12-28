@@ -10,11 +10,11 @@ export const glDetailSchema = z.object({
   amount: z.coerce.number().positive().multipleOf(0.01),
 });
 
-// Invoice schema
+// Invoice schema. An edit sends each existing invoice's id, so its document
+// number (entered in Parking & clearing) is kept when the lines are rewritten.
 export const invoiceSchema = z.object({
   id: z.string().cuid().optional(),
   comments: z.string().min(1),
-  documentNum: z.string().optional().nullable(),
   invoiceNumber: z.string().optional().nullable(),
   invoiceDate: z.coerce.date().optional().nullable(),
   invoiceTotal: z.coerce.number().positive().multipleOf(0.01),
@@ -45,11 +45,7 @@ const pvFieldsSchema = z.object({
   // Trimmed: it's matched exactly against procurements' PO numbers.
   poNum: z.string().trim().optional().nullable(),
   paymentMethod: z.string().min(1),
-  parkedDate: z.coerce.date().optional().nullable(),
   postingDate: z.coerce.date().optional().nullable(),
-  clearingDocNum: z.string().optional().nullable(),
-  clearingDocDate: z.coerce.date().optional().nullable(),
-  transferNum: z.string().optional().nullable(),
 
   // Marks the PV as a petty cash float reimbursement (surfaces in the
   // petty cash register export as a "Received" row).
@@ -84,10 +80,45 @@ export const createPvSchema = pvFieldsSchema
   })
   .superRefine(requireExchangeRate);
 
+// The Excel register also carries what's normally entered in Parking & clearing.
+export const importPvSchema = pvFieldsSchema
+  .extend({
+    invoices: z.array(invoiceSchema.extend({ documentNum: z.string().optional().nullable() })).min(1),
+    parkedDate: z.coerce.date().optional().nullable(),
+    clearingDocNum: z.string().optional().nullable(),
+    clearingDocDate: z.coerce.date().optional().nullable(),
+    transferNum: z.string().optional().nullable(),
+  })
+  .superRefine(requireExchangeRate);
+
 // Same fields; a PV's procurement is managed from the procurement page.
 export const updatePvSchema = pvFieldsSchema
   .extend({ loadedAt: loadedAtSchema })
   .superRefine(requireExchangeRate);
+
+// Parking & clearing, entered once a PV is approved. Every field is sent, so
+// a blank one clears it. A day's grace, for dates picked just after midnight.
+const pastDate = (what: string) =>
+  z.coerce
+    .date()
+    .refine((d) => d.getTime() <= Date.now() + 86_400_000, `The ${what} can't be in the future.`)
+    .nullable();
+const trackingNum = z
+  .string()
+  .trim()
+  .max(50)
+  .nullable()
+  .transform((s) => s || null);
+
+export const updatePvTrackingSchema = z.object({
+  pvNum: z.string().min(1),
+  loadedAt: loadedAtSchema,
+  invoices: z.array(z.object({ id: z.string().min(1).max(50), documentNum: trackingNum })).min(1).max(500),
+  parkedDate: pastDate("parking date"),
+  clearingDocNum: trackingNum,
+  clearingDocDate: pastDate("clearing document date"),
+  transferNum: trackingNum,
+});
 
 // Reassign one signatory on an existing PV, without touching invoices.
 // `pv.update` can't do this: it demands the whole voucher (and rewrites
@@ -165,6 +196,7 @@ export const unpostPvSchema = z.object({
 export type GLDetailInput = z.infer<typeof glDetailSchema>;
 export type InvoiceInput = z.infer<typeof invoiceSchema>;
 export type CreatePvInput = z.infer<typeof createPvSchema>;
+export type ImportPvInput = z.infer<typeof importPvSchema>;
 export type UpdatePvInput = z.infer<typeof updatePvSchema>;
 export type GetPvByNumInput = z.infer<typeof getPvByNumSchema>;
 export type DeletePvInput = z.infer<typeof deletePvSchema>;

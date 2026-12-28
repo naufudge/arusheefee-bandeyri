@@ -8,6 +8,7 @@ import {
   ArrowUp,
   Banknote,
   CircleCheck,
+  CircleParking,
   Clock,
   Eye,
   FileSpreadsheet,
@@ -42,6 +43,8 @@ import Filter from "@/components/shared/Filter";
 import ExportPVs from "@/components/pv/ExportPVs";
 import ImportPvs from "@/components/pv/ImportPvs";
 import DownloadPdf from "@/components/pv/DownloadPdf";
+import { ParkingDialog } from "@/components/pv/ParkingDialog";
+import { canTrack, isToPark } from "@/lib/pv-tracking";
 import { KpiCard, KpiSkeleton } from "@/components/Dashboard/KpiCard";
 import { NoAccessCard } from "@/components/shared/PermissionGate";
 import { useHasPermission } from "@/hooks/use-permissions";
@@ -139,9 +142,11 @@ const PvRegisterPage = () => {
 
     if (filters.status) {
       result = result.filter((item) =>
-        filters.status === "pending"
-          ? !item.transferNum || item.transferNum === ""
-          : item.transferNum && item.transferNum !== ""
+        filters.status === "to park"
+          ? isToPark(item)
+          : filters.status === "pending"
+            ? !item.transferNum || item.transferNum === ""
+            : item.transferNum && item.transferNum !== ""
       );
     }
 
@@ -183,6 +188,17 @@ const PvRegisterPage = () => {
     exchangeRate: number;
     invoices: { invoiceTotal: number }[];
   }) => pvTotal(pv).mvr;
+
+  // Parking & clearing opens on one card; "Save & next" then works down the
+  // PVs listed below it when it was opened, even as saved ones leave a filter.
+  const [tracking, setTracking] = useState<{ open: boolean; queue: string[] }>({ open: false, queue: [] });
+  const [trackedId, ...rest] = tracking.queue;
+  const tracked = pvs?.find((p) => p.id === trackedId) ?? null;
+  const next = rest.filter((id) => pvs?.some((p) => p.id === id && canTrack(p.status)));
+  const openTracking = (id: string) => {
+    const from = filteredPvs.findIndex((p) => p.id === id);
+    setTracking({ open: true, queue: filteredPvs.slice(from).filter((p) => canTrack(p.status)).map((p) => p.id) });
+  };
 
   const formatDate = (d: Date | string) => {
     const dt = new Date(d);
@@ -473,7 +489,8 @@ const PvRegisterPage = () => {
                   <Link
                     href={`/pv/${pv.pvNum}`}
                     aria-label="View"
-                    className="transition hover:text-foreground"
+                    // Phones need the room, and the card itself opens the PV.
+                    className="transition hover:text-foreground max-sm:hidden"
                     title="View detail"
                   >
                     <Eye className="size-4" />
@@ -494,6 +511,17 @@ const PvRegisterPage = () => {
                       }
                     >
                       <SquarePen className="size-4" />
+                    </button>
+                  )}
+                  {canUpdate && canTrack(pv.status) && (
+                    <button
+                      type="button"
+                      aria-label={`Parking & clearing for PV ${pv.pvNum}`}
+                      title="Parking & clearing"
+                      onClick={() => openTracking(pv.id)}
+                      className="transition hover:text-sky-600"
+                    >
+                      <CircleParking className="size-4" />
                     </button>
                   )}
                   <DownloadPdf pvNum={pv.pvNum} />
@@ -537,6 +565,16 @@ const PvRegisterPage = () => {
           })
         )}
       </div>
+
+      {tracked && (
+        <ParkingDialog
+          pv={tracked}
+          open={tracking.open}
+          onOpenChange={(open) => setTracking((t) => ({ ...t, open }))}
+          remaining={next.length}
+          onNext={() => setTracking((t) => ({ ...t, queue: next }))}
+        />
+      )}
     </div>
   );
 };

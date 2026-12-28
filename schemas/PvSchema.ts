@@ -23,7 +23,11 @@ export const PvSchema = z.object({
 
   invoiceDetails: z.array(
     z.object({
+      // The saved invoice's id, so an edit keeps its document number. Not
+      // `id`: useFieldArray uses that name for its own keys.
+      invoiceId: z.string().optional(),
       comments: z.string().min(1),
+      // PDF-only: entered in Parking & clearing once the PV is approved.
       documentNumber: z.string().optional(),
       invoiceNumber: z.string().optional(),
       invoiceDate: z.date().nullable().optional(),
@@ -43,10 +47,7 @@ export const PvSchema = z.object({
 
   poNum: z.coerce.string().optional(),
   paymentMethod: z.string(),
-  parkedDate: z.date().optional().nullable(),
   postingDate: z.date().optional().nullable(),
-  clearingDoc: z.object({num: z.string().optional(), date: z.date().optional().nullable()}),
-  transferNum: z.string().optional(),
   isPettyCashReimbursement: z.boolean().optional(),
 
   // PDF-only: populated by the server's pdfPayload when a PV has been

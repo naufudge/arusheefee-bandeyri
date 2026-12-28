@@ -1,6 +1,6 @@
 import React from "react";
 import { format } from "date-fns";
-import { FileText, Hash, Banknote, ArrowRightLeft } from "lucide-react";
+import { FileText, Hash, Banknote, ArrowRightLeft, CircleParking } from "lucide-react";
 import { Eyebrow, Chip, LifecycleStep } from "@/components/shared/detail-card";
 
 interface PvLike {
@@ -12,17 +12,20 @@ interface PvLike {
   parkedDate: Date | string | null;
   postingDate: Date | string | null;
   clearingDocNum: string | null;
+  clearingDocDate: Date | string | null;
   notes: string | null;
 }
 
 interface Props {
   pv: PvLike;
+  /** Opens Parking & clearing, once the PV is approved. */
+  onTrack?: () => void;
 }
 
 const formatDate = (d: Date | string | null | undefined) =>
   d ? format(new Date(d), "d MMM yyyy") : null;
 
-const VoucherCard: React.FC<Props> = ({ pv }) => {
+const VoucherCard: React.FC<Props> = ({ pv, onTrack }) => {
   const hasRouting = !!pv.poNum || !!pv.transferNum;
   const trimmedNotes = pv.notes?.trim() ?? "";
   const showNotes = trimmedNotes.length > 0;
@@ -87,7 +90,19 @@ const VoucherCard: React.FC<Props> = ({ pv }) => {
 
       {/* ERP lifecycle */}
       <div className="border-t px-4 py-4 sm:px-5">
-        <Eyebrow>ERP Lifecycle</Eyebrow>
+        <div className="flex items-center justify-between gap-3">
+          <Eyebrow>ERP Lifecycle</Eyebrow>
+          {onTrack && (
+            <button
+              type="button"
+              onClick={onTrack}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
+            >
+              <CircleParking className="size-3.5" />
+              Parking &amp; clearing
+            </button>
+          )}
+        </div>
         <div className="mt-3 flex items-start">
           <LifecycleStep
             label="Parked"
@@ -100,7 +115,7 @@ const VoucherCard: React.FC<Props> = ({ pv }) => {
           />
           <LifecycleStep
             label="Cleared"
-            value={pv.clearingDocNum}
+            value={[pv.clearingDocNum, formatDate(pv.clearingDocDate)].filter(Boolean).join(" · ") || null}
             isLast
           />
         </div>

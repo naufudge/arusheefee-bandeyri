@@ -91,13 +91,7 @@ const PrintPage = () => {
       })),
     })),
     poNum: pv.poNum ?? undefined,
-    parkedDate: pv.parkedDate ? new Date(pv.parkedDate) : null,
     postingDate: pv.postingDate ? new Date(pv.postingDate) : null,
-    clearingDoc: {
-      num: pv.clearingDocNum ?? undefined,
-      date: pv.clearingDocDate ? new Date(pv.clearingDocDate) : undefined,
-    },
-    transferNum: pv.transferNum ?? undefined,
   };
 
   return (

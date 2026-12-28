@@ -73,5 +73,5 @@ When the portal team confirms the test worked, repeat the same steps for all sta
 | What you see | Likely cause |
 |---|---|
 | The portal says Microsoft didn't accept the bot's ID or client secret | The secret has expired, was deleted or was copied incompletely. |
-| The portal lists someone as not having the Teams app | The install hasn't reached them yet, or they aren't in the group or policy. |
+| The portal lists someone as not having the Teams app | The install hasn't reached them yet, or they aren't in the group or policy. Ask them to quit Teams completely and reopen it first; that often fixes it. |
 | The portal lists someone as having blocked the bot | They blocked it in Teams and need to unblock it there. |

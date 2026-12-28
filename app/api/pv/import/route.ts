@@ -3,7 +3,7 @@ import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
-import { createPvSchema, type CreatePvInput } from "@/server/schemas/pv.schema";
+import { importPvSchema, type ImportPvInput } from "@/server/schemas/pv.schema";
 import { resolvePvLink } from "@/server/lib/procurement";
 import {
   glAccountIdsByCode,
@@ -280,7 +280,7 @@ function parseRows(
 }
 
 function buildPv(rows: RawRow[]): {
-  candidate: Partial<CreatePvInput>;
+  candidate: Partial<ImportPvInput>;
   rowNumbers: number[];
 } {
   const first = rows[0];
@@ -551,14 +551,14 @@ export async function POST(request: NextRequest) {
     duplicates: [],
   };
 
-  type ValidatedPv = { kind: "pv"; num: string; data: CreatePvInput };
+  type ValidatedPv = { kind: "pv"; num: string; data: ImportPvInput };
   type ValidatedPc = { kind: "pc"; num: string; data: CreatePettyCashInput };
   const validated: (ValidatedPv | ValidatedPc)[] = [];
 
   // --- Validate PV entries ---
   for (const [pvNum, groupRows] of Array.from(pvGroups.entries())) {
     const { candidate, rowNumbers } = buildPv(groupRows);
-    const parsed = createPvSchema.safeParse(candidate);
+    const parsed = importPvSchema.safeParse(candidate);
 
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];

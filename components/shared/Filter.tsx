@@ -67,7 +67,7 @@ const Filter: React.FC<FilterProps> = ({ vendors, filters, setFilters }) => {
             <FilterOption
               label="Status"
               placeholder="Any status"
-              selectItems={["pending", "processed"]}
+              selectItems={["to park", "pending", "processed"]}
               selectedValue={filters.status}
               setSelect={(value) => setFilters({ ...filters, status: value })}
             />

@@ -65,9 +65,10 @@ interface StatusPillProps {
 }
 
 export function StatusPill({ status, parked, className }: StatusPillProps) {
-  // Posted takes precedence over Parked.
+  // Parked stands in for Approved (and for an imported PV's Draft). Posted and
+  // the approval stages show as themselves.
   const style =
-    parked && status !== "POSTED" ? PV_PARKED_STYLE : PV_STATUS_STYLE[status];
+    parked && (status === "APPROVED" || status === "DRAFT") ? PV_PARKED_STYLE : PV_STATUS_STYLE[status];
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-[0.06em] ${style.classes} ${className ?? ""}`}

@@ -10,6 +10,7 @@ import {
   XCircle,
   BookCheck,
   BookX,
+  CircleParking,
 } from "lucide-react";
 import type { PVStatus } from "@prisma/client";
 import { useTRPC } from "@/lib/trpc";
@@ -26,6 +27,7 @@ const APPROVE_CLS =
   "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-700";
 const REJECT_CLS =
   "bg-red-600 text-white hover:bg-red-700 dark:bg-red-600 dark:hover:bg-red-700";
+const PARK_CLS = "bg-sky-600 text-white hover:bg-sky-700 dark:bg-sky-600 dark:hover:bg-sky-700";
 const POST_CLS =
   "bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-700";
 
@@ -36,6 +38,10 @@ interface PVActionBarProps {
   verifiedById: string | null;
   authorisedByOneId: string | null;
   authorisedByTwoId: string | null;
+  /** Approved but not parked yet: parking comes before posting. */
+  toPark?: boolean;
+  /** Opens Parking & clearing. */
+  onPark?: () => void;
 }
 
 export function PVActionBar({
@@ -45,6 +51,8 @@ export function PVActionBar({
   verifiedById,
   authorisedByOneId,
   authorisedByTwoId,
+  toPark = false,
+  onPark,
 }: PVActionBarProps) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -173,7 +181,9 @@ export function PVActionBar({
   const showVerify = status === "PENDING_VERIFICATION" && isVerifier;
   const showAuthOne = status === "PENDING_AUTHORISATION_ONE" && isAuthOne;
   const showAuthTwo = status === "PENDING_AUTHORISATION_TWO" && isAuthTwo;
-  const showPost = canPost && status === "APPROVED";
+  const showPark = canUpdate && toPark && onPark !== undefined;
+  // Someone who can only post sees why they can't yet.
+  const showPost = canPost && status === "APPROVED" && !showPark;
   // Whoever can post can undo a posting.
   const showUnpost = canPost && status === "POSTED";
   const canReject = showVerify || showAuthOne || showAuthTwo;
@@ -195,6 +205,7 @@ export function PVActionBar({
     !showVerify &&
     !showAuthOne &&
     !showAuthTwo &&
+    !showPark &&
     !showPost &&
     !showUnpost
   ) {
@@ -273,18 +284,25 @@ export function PVActionBar({
             Authorise (final)
           </Button>
         )}
+        {showPark && (
+          <Button type="button" size="sm" onClick={onPark} disabled={anyPending} className={PARK_CLS}>
+            <CircleParking className="size-3.5" />
+            Park
+          </Button>
+        )}
         {showPost && (
           <Button
             type="button"
             size="sm"
             onClick={() => postMutation.mutate({ pvNum })}
-            disabled={anyPending}
+            disabled={anyPending || toPark}
             className={POST_CLS}
           >
             <BookCheck className="size-3.5" />
             Post
           </Button>
         )}
+        {showPost && toPark && <span className="text-xs text-muted-foreground">Needs parking first</span>}
         {showUnpost && (
           <Button
             type="button"

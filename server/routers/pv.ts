@@ -1,9 +1,11 @@
 import { router, protectedProcedure, permissionProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
+import type { Prisma } from "@prisma/client";
 import { assertUnchangedSince } from "../lib/edit-guard";
 import {
   createPvSchema,
   updatePvSchema,
+  updatePvTrackingSchema,
   getPvByNumSchema,
   deletePvSchema,
   yearFilterSchema,
@@ -32,6 +34,7 @@ import {
   tidyPoNum,
 } from "../lib/procurement";
 import { assertPeriodPayable, pvRecurringPrefill } from "../lib/recurring-payment";
+import { canTrack, hasDocumentNum, maldivesDay, readyToPost } from "@/lib/pv-tracking";
 import { toMvr } from "@/utils/currency";
 
 // GL lines as stored: the form sends each line's GL code; the line keeps the
@@ -108,6 +111,13 @@ const SIGNATORY_STAGES: Record<
   },
 };
 
+// "28 Dec 2026", as the timeline shows dates.
+const readableDay = (d: Date) =>
+  new Date(maldivesDay(d)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+// As entered. Without it, saving one invoice's document number can move it.
+const INVOICE_ORDER: Prisma.InvoiceOrderByWithRelationInput[] = [{ createdAt: "asc" }, { id: "asc" }];
+
 // Common include for PV queries with all relations. The approvalEvents
 // array drives the timeline on the detail page.
 const pvInclude = {
@@ -118,6 +128,7 @@ const pvInclude = {
   rejectedBy: true,
   postedBy: true,
   invoices: {
+    orderBy: INVOICE_ORDER,
     include: {
       glDetails: glDetailsWithAccount,
     },
@@ -286,7 +297,6 @@ export const pvRouter = router({
           invoices: {
             create: invoices.map((invoice) => ({
               comments: invoice.comments,
-              documentNum: invoice.documentNum,
               invoiceNumber: invoice.invoiceNumber,
               invoiceDate: invoice.invoiceDate,
               invoiceTotal: invoice.invoiceTotal,
@@ -357,6 +367,24 @@ export const pvRouter = router({
       // Use transaction to handle nested updates atomically
       await ctx.prisma.$transaction(async (tx) => {
         await assertUnchangedSince(tx.pV, { id: existing.id }, loadedAt, "PV");
+        // The lines are rewritten, so each one's document number is carried over.
+        const before = await tx.invoice.findMany({ where: { pvId: existing.id }, select: { id: true, documentNum: true } });
+        const documentNums = new Map(before.map((i) => [i.id, i.documentNum]));
+        // A new line has no number yet, so an approved PV is no longer parked.
+        const unpark =
+          existing.status === "APPROVED" &&
+          existing.parkedDate !== null &&
+          invoices.some((i) => !i.id || !documentNums.has(i.id));
+        if (unpark) {
+          await tx.approvalEvent.create({
+            data: {
+              kind: "UNPARKED",
+              pvId: existing.id,
+              actorId: ctx.session.user.id,
+              comment: "An invoice was added, and it needs a document number.",
+            },
+          });
+        }
         // Delete existing invoices (cascade deletes GL details)
         await tx.invoice.deleteMany({
           where: { pvId: existing.id },
@@ -368,12 +396,13 @@ export const pvRouter = router({
           data: {
             ...pvUpdateData,
             poNum,
+            ...(unpark && { parkedDate: null }),
             procurementId: link.procurementId,
             recurringPaymentPeriodId: link.recurringPaymentPeriodId,
             invoices: {
               create: invoices.map((invoice) => ({
                 comments: invoice.comments,
-                documentNum: invoice.documentNum,
+                documentNum: invoice.id ? documentNums.get(invoice.id) : null,
                 invoiceNumber: invoice.invoiceNumber,
                 invoiceDate: invoice.invoiceDate,
                 invoiceTotal: invoice.invoiceTotal,
@@ -393,6 +422,81 @@ export const pvRouter = router({
         where: { pvNum },
         include: pvInclude,
       });
+    }),
+
+  // Parking & clearing: document numbers, parking date, clearing document and
+  // transfer number, once the PV is approved. Needs no `pv:edit_locked`, since
+  // it can't change what was approved.
+  updateTracking: permissionProcedure("pv:update")
+    .input(updatePvTrackingSchema)
+    .mutation(async ({ ctx, input }) => {
+      const target = await ctx.prisma.pV.findUnique({ where: { pvNum: input.pvNum }, select: { id: true } });
+      if (!target) {
+        throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
+      }
+
+      await ctx.prisma.$transaction(async (tx) => {
+        await assertUnchangedSince(tx.pV, { id: target.id }, input.loadedAt, "PV");
+        const pv = await tx.pV.findUniqueOrThrow({
+          where: { id: target.id },
+          select: { status: true, parkedDate: true, clearingDocDate: true, invoices: { select: { id: true, documentNum: true } } },
+        });
+        if (!canTrack(pv.status)) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Parking and clearing details can be entered once the PV is approved." });
+        }
+
+        const sent = new Map(input.invoices.map((i) => [i.id, i.documentNum]));
+        if (sent.size !== input.invoices.length || sent.size !== pv.invoices.length || pv.invoices.some((i) => !sent.has(i.id))) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "The invoices don't match this PV. Reload the page and try again." });
+        }
+
+        // An older PV parked without its numbers may stay so, but none can be
+        // taken off a parked one.
+        const blank = pv.invoices.filter((i) => !sent.get(i.id));
+        if (input.parkedDate && blank.length > 0 && (pv.parkedDate === null || blank.some(hasDocumentNum))) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Every invoice needs a document number for the PV to be parked.",
+          });
+        }
+        if (pv.status === "POSTED" && pv.parkedDate && !input.parkedDate) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "A posted PV can't be unparked. Unpost it first." });
+        }
+
+        for (const i of pv.invoices) {
+          const documentNum = sent.get(i.id) ?? null;
+          if (documentNum !== i.documentNum) await tx.invoice.update({ where: { id: i.id }, data: { documentNum } });
+        }
+
+        // The same day keeps the stored value, so nothing is logged for it.
+        const sameDay = (a: Date | null, b: Date | null) => (a && maldivesDay(a)) === (b && maldivesDay(b));
+        const parkingChanged = !sameDay(input.parkedDate, pv.parkedDate);
+        await tx.pV.update({
+          where: { id: target.id },
+          data: {
+            clearingDocNum: input.clearingDocNum,
+            transferNum: input.transferNum,
+            ...(!sameDay(input.clearingDocDate, pv.clearingDocDate) && { clearingDocDate: input.clearingDocDate }),
+            ...(parkingChanged && { parkedDate: input.parkedDate }),
+          },
+        });
+        if (parkingChanged) {
+          await tx.approvalEvent.create({
+            data: {
+              kind: input.parkedDate ? "PARKED" : "UNPARKED",
+              pvId: target.id,
+              actorId: ctx.session.user.id,
+              comment: input.parkedDate
+                ? pv.parkedDate
+                  ? `Parking date changed: ${readableDay(pv.parkedDate)} → ${readableDay(input.parkedDate)}`
+                  : `Parking date: ${readableDay(input.parkedDate)}`
+                : null,
+            },
+          });
+        }
+      });
+
+      return ctx.prisma.pV.findUniqueOrThrow({ where: { id: target.id }, include: pvInclude });
     }),
 
   // Reassign a single signatory from the PV detail page. Deliberately
@@ -737,7 +841,7 @@ export const pvRouter = router({
       });
     }),
 
-  // Post an APPROVED PV. Permission-gated (`pv:post`) rather than
+  // Post an APPROVED, parked PV. Permission-gated (`pv:post`) rather than
   // assignee-gated — any holder can post. Requires the actor to have a
   // signature on file (stamped onto the PDF). POSTED until unposted.
   post: permissionProcedure("pv:post")
@@ -745,6 +849,7 @@ export const pvRouter = router({
     .mutation(async ({ ctx, input }) => {
       const pv = await ctx.prisma.pV.findUnique({
         where: { pvNum: input.pvNum },
+        include: { invoices: { select: { documentNum: true } } },
       });
       if (!pv) {
         throw new TRPCError({ code: "NOT_FOUND", message: `PV ${input.pvNum} not found` });
@@ -755,19 +860,19 @@ export const pvRouter = router({
           message: "Only an approved PV can be posted.",
         });
       }
+      if (!readyToPost(pv)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Park the PV before posting it: every invoice needs a document number, and the PV a parking date.",
+        });
+      }
       await assertActorHasSignature(ctx.prisma, ctx.session.user.id);
 
       const now = new Date();
       return ctx.prisma.$transaction(async (tx) => {
-        await tx.approvalEvent.create({
-          data: {
-            kind: "POSTED",
-            pvId: pv.id,
-            actorId: ctx.session.user.id,
-          },
-        });
-        return tx.pV.update({
-          where: { id: pv.id },
+        // Guarded on the version checked above, so it can't be unparked meanwhile.
+        const { count } = await tx.pV.updateMany({
+          where: { id: pv.id, updatedAt: pv.updatedAt },
           data: {
             status: "POSTED",
             postedAt: now,
@@ -776,8 +881,18 @@ export const pvRouter = router({
             // display/exports (e.g. the lifecycle "Posted" step) reflect it.
             postingDate: now,
           },
-          include: pvInclude,
         });
+        if (count === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "This PV was just changed. Reload and try again." });
+        }
+        await tx.approvalEvent.create({
+          data: {
+            kind: "POSTED",
+            pvId: pv.id,
+            actorId: ctx.session.user.id,
+          },
+        });
+        return tx.pV.findUniqueOrThrow({ where: { id: pv.id }, include: pvInclude });
       });
     }),
 
