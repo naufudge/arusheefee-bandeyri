@@ -48,13 +48,14 @@ import { ProcurementDialog } from "@/components/procurement/ProcurementDialog";
 import { LinkDocumentDialog } from "@/components/procurement/LinkDocumentDialog";
 import { PurchaseOrderSection } from "@/components/procurement/PurchaseOrderSection";
 import { BandeyriGsrSection } from "@/components/procurement/BandeyriGsrSection";
+import { StageSection } from "@/components/procurement/StageSection";
 import { DownloadProcurementForms } from "@/components/asset-creation/DownloadAssetCreationPdf";
 import type { ProcurementSummary } from "@/components/procurement/types";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useToast } from "@/hooks/use-toast";
 import { PERMISSIONS, type Permission } from "@/lib/permissions";
 import { useTRPC } from "@/lib/trpc";
-import { visibleStages, type ProcurementDocType, type ProcurementStageKey } from "@/lib/procurement";
+import { ongoingStages, visibleStages, type ProcurementDocType, type ProcurementStageKey } from "@/lib/procurement";
 import { formatNumberWithCommas } from "@/utils/helpers";
 
 const money = (n: number) => formatNumberWithCommas(n) ?? "0.00";
@@ -164,6 +165,8 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
 
   if (!hasAccess) return <NoAccessCard />;
 
+  const ongoing = p ? ongoingStages(p.progress, p.paymentRequest === "open") : [];
+  const detail = p ? trackerDetail(p) : {};
   const paid = p ? p.pvs.filter((pv) => pv.status === "POSTED").reduce((s, pv) => s + pv.totalMvr, 0) : 0;
 
   return (
@@ -308,70 +311,93 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
         ) : (
           <>
             <section className="rounded-md border bg-card px-5 py-6 sm:px-8">
-              <StageTracker progress={p.progress} detail={trackerDetail(p)} />
+              <StageTracker progress={p.progress} detail={detail} />
             </section>
 
             {visibleStages(p.isAsset).map((stage, i) => {
               if (stage.key === "purchaseOrder") {
                 return (
-                  <PurchaseOrderSection key={stage.key} p={p} index={i} canManage={canManagePo} canReceive={canReceive} />
+                  <PurchaseOrderSection
+                    key={stage.key}
+                    p={p}
+                    index={i}
+                    ongoing={ongoing.includes(stage.key)}
+                    canManage={canManagePo}
+                    canReceive={canReceive}
+                  />
                 );
               }
               if (stage.key === "bandeyriGsr") {
-                return <BandeyriGsrSection key={stage.key} p={p} index={i} canManage={canManageBandeyri} />;
+                return (
+                  <BandeyriGsrSection
+                    key={stage.key}
+                    p={p}
+                    index={i}
+                    ongoing={ongoing.includes(stage.key)}
+                    canManage={canManageBandeyri}
+                  />
+                );
               }
               const ui = STAGE_UI[stage.key];
               const rows = stageRows(p, stage.key);
               const canAddMore = stage.multiple || rows.length === 0;
-              const Icon = ui.icon;
               const note = stage.key === "pv" ? paymentNote(p) : ui.note;
               return (
-                <section key={stage.key} className="rounded-md border bg-card">
-                  <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
-                    <span className="font-mono text-xs text-muted-foreground">{i + 1}</span>
-                    <Icon className="size-4 text-muted-foreground" />
-                    <h2 className="text-sm font-semibold">{stage.label}</h2>
-                    {stage.multiple && rows.length > 0 && (
-                      <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                        {rows.length}
-                      </span>
-                    )}
-                    {note && <span className="text-[11px] text-muted-foreground">{note}</span>}
-                    {stage.key === "assetCreation" && (
-                      <AssetSetsActions
-                        p={p}
-                        setCount={rows.length}
-                        canMake={canUpdate && Boolean(perms[PERMISSIONS.ASSETCREATION_CREATE])}
-                      />
-                    )}
-                    {canUpdate && canAddMore && (
-                      <div className="ml-auto flex items-center gap-2">
-                        {perms[ui.createPerm] && (
-                          <Link
-                            href={ui.createHref(p.id)}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
-                          >
-                            <Plus className="size-3.5" />
-                            {ui.createLabel}
-                          </Link>
-                        )}
-                        <LinkDocumentDialog
-                          procurementId={p.id}
-                          type={stage.key}
-                          docLabel={stage.doc}
-                          trigger={
-                            <button
-                              type="button"
+                <StageSection
+                  key={stage.key}
+                  index={i}
+                  icon={ui.icon}
+                  title={stage.label}
+                  state={p.progress.stages[stage.key]}
+                  ongoing={ongoing.includes(stage.key)}
+                  note={
+                    <>
+                      {stage.multiple && rows.length > 0 && (
+                        <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] tabular-nums">{rows.length}</span>
+                      )}
+                      {note}
+                    </>
+                  }
+                  summary={detail[stage.key] ?? note ?? "Not started"}
+                  actions={
+                    <>
+                      {stage.key === "assetCreation" && (
+                        <AssetSetsActions
+                          p={p}
+                          setCount={rows.length}
+                          canMake={canUpdate && Boolean(perms[PERMISSIONS.ASSETCREATION_CREATE])}
+                        />
+                      )}
+                      {canUpdate && canAddMore && (
+                        <>
+                          {perms[ui.createPerm] && (
+                            <Link
+                              href={ui.createHref(p.id)}
                               className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
                             >
-                              <Link2 className="size-3.5" />
-                              Link existing
-                            </button>
-                          }
-                        />
-                      </div>
-                    )}
-                  </header>
+                              <Plus className="size-3.5" />
+                              {ui.createLabel}
+                            </Link>
+                          )}
+                          <LinkDocumentDialog
+                            procurementId={p.id}
+                            type={stage.key}
+                            docLabel={stage.doc}
+                            trigger={
+                              <button
+                                type="button"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
+                              >
+                                <Link2 className="size-3.5" />
+                                Link existing
+                              </button>
+                            }
+                          />
+                        </>
+                      )}
+                    </>
+                  }
+                >
                   {rows.length === 0 ? (
                     <p className="px-4 py-5 text-sm text-muted-foreground sm:px-5">
                       No {stage.doc.toLowerCase()} yet.
@@ -415,7 +441,7 @@ const ProcurementDetailPage = ({ params }: { params: Promise<{ id: string }> }) 
                       })}
                     </ul>
                   )}
-                </section>
+                </StageSection>
               );
             })}
 

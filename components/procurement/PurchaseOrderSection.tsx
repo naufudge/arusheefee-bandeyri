@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { AttachmentSection } from "@/components/attachments/AttachmentSection";
 import { ReceivePurchaseOrderDialog } from "./ReceivePurchaseOrderDialog";
 import { StageActivity } from "./StageActivity";
+import { StageSection } from "./StageSection";
 import { PoNumberDialog, ReasonDialog, linkedPvsNote } from "./po-dialogs";
 import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
@@ -30,11 +31,13 @@ const PO_KINDS = new Set(["PO_NUMBER_CHANGED", "PO_RECEIVED", "PO_RECEIPT_UNDONE
 export function PurchaseOrderSection({
   p,
   index,
+  ongoing,
   canManage,
   canReceive,
 }: {
   p: ProcurementSummary;
   index: number;
+  ongoing: boolean;
   canManage: boolean;
   canReceive: boolean;
 }) {
@@ -56,14 +59,21 @@ export function PurchaseOrderSection({
   const closedReason = p.paymentRequest === "closed" ? lastOf("PAYMENT_REQUEST_CLOSED")?.comment : null;
 
   return (
-    <section className="rounded-md border bg-card">
-      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
-        <span className="font-mono text-xs text-muted-foreground">{index + 1}</span>
-        <FileCheck2 className="size-4 text-muted-foreground" />
-        <h2 className="text-sm font-semibold">Purchase order</h2>
-        {p.poNum && <span className="font-mono text-sm">{p.poNum}</span>}
-        <PoStatePill state={received ? "received" : p.poNum ? "awaiting" : "none"} />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+    <StageSection
+      index={index}
+      icon={FileCheck2}
+      title="Purchase order"
+      state={p.progress.stages.purchaseOrder}
+      ongoing={ongoing}
+      badges={
+        <>
+          {p.poNum && <span className="font-mono text-sm">{p.poNum}</span>}
+          <PoStatePill state={received ? "received" : p.poNum ? "awaiting" : "none"} />
+        </>
+      }
+      summary={received && `${format(new Date(p.poReceivedAt!), "d MMM yyyy")} · document ${p.poReceivingDocNum}`}
+      actions={
+        <>
           {canManage && !received && (
             <ProcurementPoNumberDialog
               procurementId={p.id}
@@ -112,9 +122,9 @@ export function PurchaseOrderSection({
               }
             />
           )}
-        </div>
-      </header>
-
+        </>
+      }
+    >
       {received ? (
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 border-b bg-emerald-50/50 px-4 py-3 text-sm dark:bg-emerald-900/10 sm:px-5">
           <span>
@@ -171,7 +181,7 @@ export function PurchaseOrderSection({
       {p.isStock && <StockLines p={p} />}
 
       <StageActivity events={p.events.filter((e) => PO_KINDS.has(e.kind))} />
-    </section>
+    </StageSection>
   );
 }
 

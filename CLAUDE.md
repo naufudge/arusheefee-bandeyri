@@ -80,7 +80,7 @@ Budget and corporate portal for the National Archives of Maldives: payment vouch
    - `ApprovalEventKind` values, with entries in all three tables in `event-display.ts`;
    - a `StatusPill` and an action bar;
    - its pending items: a `pending…Where` function and an entry in `listPending` in `server/lib/pending.ts` (which also sends the Teams messages), used by `server/routers/approvals.ts` (`pendingCount`, `pending`, `history`) and the Pending Approvals page.
-5. If it belongs to a purchase, add a `procurementId` FK and a stage in `lib/procurement.ts`, and cover it in the switches in `server/routers/procurement.ts`. A stage recorded on the procurement rather than linked (the purchase order, the Bandeyri GSR approval) stays out of `PROCUREMENT_DOC_TYPES`.
+5. If it belongs to a purchase, add a `procurementId` FK and a stage in `lib/procurement.ts`, and cover it in the switches in `server/routers/procurement.ts`. A stage recorded on the procurement rather than linked (the purchase order, the Bandeyri GSR approval) stays out of `PROCUREMENT_DOC_TYPES`. Its section on the procurement page is a `StageSection`, open by default only while the stage is ongoing (`ongoingStages`).
 6. Add a sidebar entry in `components/layout/nav.ts`, for the register only. Create buttons live in the register. The global search's "Go to" list picks it up automatically.
 7. Make the records searchable:
    - add the module to `SEARCH_MODULES`, `SEARCH_MODULE_PERMISSION` and `SEARCH_MODULE_LABEL` in `lib/search.ts`;

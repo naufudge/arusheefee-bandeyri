@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useTRPC } from "@/lib/trpc";
 import { BANDEYRI_GSR_FILE_TYPE } from "@/lib/procurement";
 import { StageActivity } from "./StageActivity";
+import { StageSection } from "./StageSection";
 import type { ProcurementSummary } from "./types";
 
 const KINDS = new Set(["BANDEYRI_GSR_APPROVED", "BANDEYRI_GSR_REMOVED"]);
@@ -23,10 +24,12 @@ const KINDS = new Set(["BANDEYRI_GSR_APPROVED", "BANDEYRI_GSR_REMOVED"]);
 export function BandeyriGsrSection({
   p,
   index,
+  ongoing,
   canManage,
 }: {
   p: ProcurementSummary;
   index: number;
+  ongoing: boolean;
   canManage: boolean;
 }) {
   const trpc = useTRPC();
@@ -47,11 +50,13 @@ export function BandeyriGsrSection({
   const by = [...events].reverse().find((e) => e.kind === "BANDEYRI_GSR_APPROVED")?.actor.name;
 
   return (
-    <section className="rounded-md border bg-card">
-      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
-        <span className="font-mono text-xs text-muted-foreground">{index + 1}</span>
-        <Landmark className="size-4 text-muted-foreground" />
-        <h2 className="text-sm font-semibold">Bandeyri GSR approval</h2>
+    <StageSection
+      index={index}
+      icon={Landmark}
+      title="Bandeyri GSR approval"
+      state={p.progress.stages.bandeyriGsr}
+      ongoing={ongoing}
+      badges={
         <span
           className={cn(
             "rounded-full border px-2 py-0.5 text-[11px] font-medium",
@@ -62,9 +67,10 @@ export function BandeyriGsrSection({
         >
           {approved ? "Approved" : "Awaiting approval"}
         </span>
-        <span className="text-[11px] text-muted-foreground">From the Finance Ministry&apos;s Bandeyri portal</span>
-      </header>
-
+      }
+      note="From the Finance Ministry's Bandeyri portal"
+      summary={approved && `Uploaded ${format(new Date(p.bandeyriGsrApprovedAt!), "d MMM yyyy")}`}
+    >
       {approved && (
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 border-b bg-emerald-50/50 px-4 py-3 text-sm dark:bg-emerald-900/10 sm:px-5">
           <span>
@@ -88,6 +94,6 @@ export function BandeyriGsrSection({
       </div>
 
       <StageActivity events={events} />
-    </section>
+    </StageSection>
   );
 }

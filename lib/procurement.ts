@@ -197,6 +197,19 @@ export function procurementProgress(p: ProcurementDocsLike): ProcurementProgress
   return { stages, stageKeys, completed: pv === "done", currentStage };
 }
 
+/**
+ * The stages being worked on, which the detail page opens: any in progress
+ * and a requested payment; if there are none, the one after the furthest
+ * reached (a stage skipped on the way isn't what's current).
+ */
+export function ongoingStages(progress: ProcurementProgress, paymentRequested: boolean): ProcurementStageKey[] {
+  const { stages, stageKeys, currentStage, completed } = progress;
+  const active = stageKeys.filter((k) => stages[k] === "in-progress" || (k === "pv" && paymentRequested));
+  if (active.length > 0 || completed) return active;
+  const next = stageKeys[currentStage ? stageKeys.indexOf(currentStage) + 1 : 0];
+  return next ? [next] : [];
+}
+
 /** "Completed", "Ongoing · Price evaluation" or "Not started". */
 export function procurementStatusLabel(progress: ProcurementProgress): string {
   if (progress.completed) return "Completed";
