@@ -299,9 +299,7 @@ const SignatureBlock: React.FC<SBProps> = ({
       <DetailRow
         dv="އަދަދު:"
         en="Amount"
-        value={
-          role?.amount != null ? formatNumberWithCommas(role.amount) : NBSP
-        }
+        value={formatNumberWithCommas(role?.amount ?? 0)}
         labelW="38%"
         valueW="62%"
       />
@@ -521,11 +519,7 @@ const PrintView: React.FC<Props> = ({ pettyCash }) => {
                 en="Amount"
                 labelW="32%"
                 valueW="68%"
-                value={
-                  handledBy?.amount != null
-                    ? formatNumberWithCommas(handledBy.amount)
-                    : NBSP
-                }
+                value={formatNumberWithCommas(handledBy?.amount ?? 0)}
               />
               <DetailRow
                 dv="ތާރީޚް:"
